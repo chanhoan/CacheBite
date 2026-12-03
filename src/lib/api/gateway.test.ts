@@ -29,7 +29,7 @@ vi.mock('@tauri-apps/api/window', () => ({
 }));
 
 const settingsWire = {
-  schema_version: 7,
+  schema_version: 8,
   selected_providers: ['claude', 'antigravity'],
   selected_pet_id: 'pet',
   bubble_enabled: true,
@@ -38,6 +38,9 @@ const settingsWire = {
   secondary_notification_enabled: false,
   antigravity_group: 'Gemini 3 Pro',
   display_as: 'remaining',
+  desktop_style: 'full',
+  appearance: 'dark',
+  bite_wander: false,
   logical_position: { x: 1, y: 2 },
 } as const;
 
@@ -90,17 +93,23 @@ describe('typed Tauri gateway', () => {
 
       window.history.replaceState(null, '', '?window=panel');
       const panel = await rendererFixtureGateway.getHostMetrics();
-      expect(panel).toEqual({
-        ...overlay,
-        volumes: [
-          {
-            ...overlay.disk,
-            volume_number: 1,
-            total_bytes: 512 * 2 ** 30,
-            available_bytes: 32 * 2 ** 30,
-          },
-        ],
-      });
+      expect(panel.cpu).toEqual(overlay.cpu);
+      expect(panel.volumes).toEqual([
+        {
+          volume_number: 1,
+          used_percent: 93.75,
+          level: 'danger',
+          total_bytes: 512e9,
+          available_bytes: 32e9,
+        },
+        {
+          volume_number: 2,
+          used_percent: 38,
+          level: 'normal',
+          total_bytes: 1000e9,
+          available_bytes: 620e9,
+        },
+      ]);
     } finally {
       window.history.replaceState(null, '', originalUrl);
     }
@@ -121,6 +130,9 @@ describe('typed Tauri gateway', () => {
       selectedPetId: 'pet',
       antigravityGroup: 'Gemini 3 Pro',
       displayAs: 'remaining',
+      desktopStyle: 'full',
+      appearance: 'dark',
+      biteWander: false,
     });
     await tauriGateway.updateSettings({
       ...loaded,
@@ -133,6 +145,9 @@ describe('typed Tauri gateway', () => {
         selected_providers: ['claude', 'antigravity'],
         antigravity_group: 'Gemini 3 Pro',
         display_as: 'remaining',
+        desktop_style: 'full',
+        appearance: 'dark',
+        bite_wander: false,
       },
     });
     // The shortcut is a fixed native constant, so it must not ride along on
@@ -204,6 +219,53 @@ describe('typed Tauri gateway', () => {
     expect(invoked).toHaveBeenCalledWith('toggle_panel', {});
     expect(invoked).toHaveBeenCalledWith('hide_panel', {});
     expect(invoked).toHaveBeenCalledWith('quit', {});
+  });
+
+  it('sends the overlay commands with their native argument names', async () => {
+    const invoked = vi.fn();
+    mockIPC((command, args) => {
+      invoked(command, args);
+      if (command === 'fit_overlay')
+        return { horizontal: 'left', vertical: 'down' };
+      return null;
+    });
+    const bite = { x: 0, y: 0, width: 52, height: 52 };
+
+    await tauriGateway.openPanel();
+    const placement = await tauriGateway.fitOverlay(
+      { width: 262, height: 52 },
+      bite,
+    );
+    await tauriGateway.updateTray({
+      title: '19%',
+      tooltip: 'Claude weekly · 19% left',
+      busy: false,
+    });
+
+    expect(invoked).toHaveBeenCalledWith('open_panel', {});
+    expect(invoked).toHaveBeenCalledWith('fit_overlay', {
+      width: 262,
+      height: 52,
+      bite,
+    });
+    expect(placement).toEqual({ horizontal: 'left', vertical: 'down' });
+    expect(invoked).toHaveBeenCalledWith('update_tray', {
+      title: '19%',
+      tooltip: 'Claude weekly · 19% left',
+      busy: false,
+    });
+  });
+
+  it('listens for refreshes another window started', async () => {
+    mockIPC(() => null, { shouldMockEvents: true });
+    const { emit } = await import('@tauri-apps/api/event');
+    const next = vi.fn();
+    const unlisten = await tauriGateway.listenProviderRefreshing(next);
+
+    await emit('provider-refreshing', 'codex');
+
+    expect(next).toHaveBeenCalledWith('codex');
+    unlisten();
   });
 
   it('resizes the panel window to its measured content height', async () => {

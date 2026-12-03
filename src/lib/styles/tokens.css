@@ -1,90 +1,116 @@
+/*
+ * CacheBite v2 design tokens — copied from the design artifact "CacheBite v2
+ * UI" (Island, Shelf, Popover, Settings artboards). Apple neutrals with system
+ * colours; severity colour always follows the share used.
+ *
+ * The dark block is duplicated across two selectors on purpose: custom
+ * properties cannot be shared between selectors without a preprocessor, and
+ * light-dark() is avoided for older WebKitGTK. Keep the copies in sync.
+ */
 :root {
   color-scheme: light dark;
-  --sev-ok: #22c55e;
-  --sev-warn: #f59e0b;
-  --sev-critical: #f97316;
-  --sev-exhausted: #dc2626;
-  --sev-unknown: #c3c8ce;
-  /* Provider marks. Brand colours sampled from the source art, so they are
-     deliberately identical in both themes — a recoloured logo is a different
-     logo. Declared here only so no component hardcodes a hex. */
-  --logo-claude: #d97757;
-  --logo-codex-from: #aca6ff;
-  --logo-codex-to: #3d46ff;
-  /* Backdrop for the satellite ring. Deliberately theme-invariant: both marks
-     were drawn to sit on a dark field, and the Codex glyphs are knockouts, so
-     a puck that flipped to white in light mode showed white prompt glyphs. */
-  --satellite-puck: #1c1f24;
-  --color-text: #16191d;
-  --color-text-muted: #5b6169;
-  --color-text-faint: #8a9099;
-  --color-surface: #ffffff;
-  --color-surface-raised: #ffffff;
-  --color-surface-sunken: #eceef1;
-  --color-border: #d0d5dc;
-  --color-accent: #3b5bdb;
-  --badge-lock: #6b7280;
-  --badge-slash: #8a9099;
-  --badge-error: #dc2626;
-  --badge-offline: #64748b;
-  --badge-loading: #3b5bdb;
-  /* Foreground drawn on top of a filled badge or accent button. Both schemes
-     keep saturated fills, so this stays near-white in dark mode too. */
-  --badge-icon: #ffffff;
-  --overlay-stale-dim: 0.42;
-  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
-  --space-1: 0.25rem;
-  --space-2: 0.5rem;
-  --space-3: 0.75rem;
-  --space-4: 1rem;
-  --shadow-panel: 0 0.75rem 2rem rgb(22 25 29 / 18%);
-  font-family: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --cb-font: Inter, system-ui, sans-serif;
+  --cb-mono: ui-monospace, monospace;
+  --cb-label: #1d1d1f;
+  --cb-secondary: #6e6e73;
+  --cb-hair: rgb(60 60 67 / 22%);
+  --cb-track: rgb(120 120 128 / 18%);
+  --cb-sev-ok: #34c759;
+  --cb-sev-warn: #ff9500;
+  --cb-sev-critical: #ff3b30;
+  --cb-strong-ok: #1d1d1f;
+  --cb-strong-warn: #c25e00;
+  --cb-strong-critical: #d70015;
+  --cb-nodata: #c7c7cc;
+  --cb-tile: rgb(255 255 255 / 72%);
+  --cb-chip: rgb(0 0 0 / 6%);
+  --cb-accent: #0066cc;
+  --cb-glass-bg: rgb(255 255 255 / 62%);
+  --cb-glass-filter: blur(30px) saturate(180%);
+  --cb-glass-border: rgb(255 255 255 / 75%);
+  --cb-glass-shadow:
+    0 10px 36px rgb(0 0 0 / 12%), inset 0 1px 0 rgb(255 255 255 / 60%);
+  --cb-pop-bg: rgb(246 246 248 / 72%);
+  --cb-pop-settings-bg: rgb(246 246 248 / 76%);
+  --cb-pop-filter: blur(34px) saturate(180%);
+  --cb-pop-border: rgb(255 255 255 / 80%);
+  --cb-pop-shadow: 0 18px 50px rgb(0 0 0 / 16%);
+  --cb-group-bg: rgb(255 255 255 / 78%);
+  --cb-group-hair: rgb(60 60 67 / 18%);
+  --cb-switch-off: rgb(120 120 128 / 22%);
+  --cb-seg-bg: rgb(120 120 128 / 16%);
+  --cb-seg-on: #ffffff;
+  --cb-handle: #aeaeb2;
+  /* Minimal glow and badge (Ambient). The glow keeps the light-theme hues in
+     both themes, as the artboard does. */
+  --cb-badge-ok: #248a3d;
+  --cb-badge-warn: #c25e00;
+  --cb-badge-critical: #d70015;
+  --cb-trail: #8e8e93;
+  font-family: var(--cb-font);
 }
 
-/* Dark palette. Applied when the OS prefers dark AND the user has not pinned
-   light, or when the user explicitly pins dark. The block is intentionally
-   duplicated across the two selectors: CSS custom properties cannot be shared
-   between selectors without a preprocessor, and light-dark() is avoided for
-   older WebKitGTK compatibility. Keep the two copies in sync. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --sev-ok: #4ade80;
-    --sev-warn: #fbbf24;
-    --sev-critical: #fb923c;
-    --sev-exhausted: #f87171;
-    --sev-unknown: #4b5563;
-    --color-text: #f3f4f6;
-    --color-text-muted: #9aa0a6;
-    --color-text-faint: #6b7280;
-    --color-surface: #1c1f24;
-    --color-surface-raised: #24282e;
-    --color-surface-sunken: #16191d;
-    --color-border: #2e333a;
-    --color-accent: #6d8dff;
+    --cb-label: #f5f5f7;
+    --cb-secondary: #a1a1a6;
+    --cb-hair: rgb(255 255 255 / 14%);
+    --cb-track: rgb(120 120 128 / 32%);
+    --cb-sev-ok: #30d158;
+    --cb-sev-warn: #ff9f0a;
+    --cb-sev-critical: #ff453a;
+    --cb-strong-ok: #f5f5f7;
+    --cb-strong-warn: #ff9f0a;
+    --cb-strong-critical: #ff453a;
+    --cb-nodata: #636366;
+    --cb-tile: rgb(255 255 255 / 7%);
+    --cb-chip: rgb(255 255 255 / 10%);
+    --cb-glass-bg: rgb(40 40 44 / 58%);
+    --cb-glass-filter: blur(30px) saturate(170%);
+    --cb-glass-border: rgb(255 255 255 / 14%);
+    --cb-glass-shadow:
+      0 12px 40px rgb(0 0 0 / 40%), inset 0 1px 0 rgb(255 255 255 / 8%);
+    --cb-pop-bg: rgb(36 36 40 / 70%);
+    --cb-pop-settings-bg: rgb(36 36 40 / 70%);
+    --cb-pop-filter: blur(34px) saturate(170%);
+    --cb-pop-border: rgb(255 255 255 / 14%);
+    --cb-pop-shadow: 0 18px 50px rgb(0 0 0 / 45%);
+    --cb-group-bg: rgb(255 255 255 / 7%);
+    --cb-group-hair: rgb(255 255 255 / 14%);
+    --cb-seg-on: rgb(255 255 255 / 22%);
   }
 }
 
 :root[data-theme='dark'] {
-  --sev-ok: #4ade80;
-  --sev-warn: #fbbf24;
-  --sev-critical: #fb923c;
-  --sev-exhausted: #f87171;
-  --sev-unknown: #4b5563;
-  --color-text: #f3f4f6;
-  --color-text-muted: #9aa0a6;
-  --color-text-faint: #6b7280;
-  --color-surface: #1c1f24;
-  --color-surface-raised: #24282e;
-  --color-surface-sunken: #16191d;
-  --color-border: #2e333a;
-  --color-accent: #6d8dff;
+  color-scheme: dark;
+  --cb-label: #f5f5f7;
+  --cb-secondary: #a1a1a6;
+  --cb-hair: rgb(255 255 255 / 14%);
+  --cb-track: rgb(120 120 128 / 32%);
+  --cb-sev-ok: #30d158;
+  --cb-sev-warn: #ff9f0a;
+  --cb-sev-critical: #ff453a;
+  --cb-strong-ok: #f5f5f7;
+  --cb-strong-warn: #ff9f0a;
+  --cb-strong-critical: #ff453a;
+  --cb-nodata: #636366;
+  --cb-tile: rgb(255 255 255 / 7%);
+  --cb-chip: rgb(255 255 255 / 10%);
+  --cb-glass-bg: rgb(40 40 44 / 58%);
+  --cb-glass-filter: blur(30px) saturate(170%);
+  --cb-glass-border: rgb(255 255 255 / 14%);
+  --cb-glass-shadow:
+    0 12px 40px rgb(0 0 0 / 40%), inset 0 1px 0 rgb(255 255 255 / 8%);
+  --cb-pop-bg: rgb(36 36 40 / 70%);
+  --cb-pop-settings-bg: rgb(36 36 40 / 70%);
+  --cb-pop-filter: blur(34px) saturate(170%);
+  --cb-pop-border: rgb(255 255 255 / 14%);
+  --cb-pop-shadow: 0 18px 50px rgb(0 0 0 / 45%);
+  --cb-group-bg: rgb(255 255 255 / 7%);
+  --cb-group-hair: rgb(255 255 255 / 14%);
+  --cb-seg-on: rgb(255 255 255 / 22%);
 }
 
-/* Pin the native form-control scheme so checkboxes and <select> popups match
-   the pinned palette instead of the OS preference. */
 :root[data-theme='light'] {
   color-scheme: light;
-}
-:root[data-theme='dark'] {
-  color-scheme: dark;
 }

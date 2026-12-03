@@ -180,11 +180,12 @@ fn legacy_settings_are_migrated_and_rewritten() {
 
     let loaded = SettingsRepository::new(dir.path()).load().expect("migrate");
 
-    assert_eq!(loaded.schema_version, 7);
-    assert_eq!(loaded.selected_pet_id, "old-pet");
+    assert_eq!(loaded.schema_version, 8);
+    // v2 bundles Bite alone, so a pre-v2 file never carries its pet id forward.
+    assert_eq!(loaded.selected_pet_id, "bite");
     assert!(!loaded.bubble_enabled);
     let rewritten = fs::read_to_string(dir.path().join("settings.json")).expect("rewritten");
-    assert!(rewritten.contains("\"schema_version\": 7"));
+    assert!(rewritten.contains("\"schema_version\": 8"));
 }
 
 #[test]
@@ -198,7 +199,7 @@ fn version_one_settings_migrate_with_notifications_off() {
     let loaded = SettingsRepository::new(dir.path())
         .load()
         .expect("migrate v1");
-    assert_eq!(loaded.schema_version, 7);
+    assert_eq!(loaded.schema_version, 8);
     assert!(!loaded.notification_enabled);
 }
 
@@ -213,7 +214,7 @@ fn version_two_settings_migrate_with_secondary_notifications_off() {
     let loaded = SettingsRepository::new(dir.path())
         .load()
         .expect("migrate v2");
-    assert_eq!(loaded.schema_version, 7);
+    assert_eq!(loaded.schema_version, 8);
     assert!(loaded.notification_enabled);
     assert!(!loaded.secondary_notification_enabled);
 }
@@ -232,9 +233,9 @@ fn version_five_settings_migrate_to_a_single_selected_provider() {
 
     let loaded = SettingsRepository::new(dir.path()).load().expect("load v5");
 
-    assert_eq!(loaded.schema_version, 7);
+    assert_eq!(loaded.schema_version, 8);
     assert_eq!(loaded.selected_providers, vec![Provider::Codex]);
-    assert_eq!(loaded.selected_pet_id, "corgi");
+    assert_eq!(loaded.selected_pet_id, "bite");
     assert!(loaded.start_at_login);
     assert!(loaded.secondary_notification_enabled);
     assert_eq!(loaded.logical_position.x, -232.5);
@@ -275,15 +276,18 @@ fn version_six_single_ring_migrates_to_one_selected_provider() {
 
     let loaded = SettingsRepository::new(dir.path()).load().expect("load v6");
 
-    assert_eq!(loaded.schema_version, 7);
+    assert_eq!(loaded.schema_version, 8);
     assert_eq!(loaded.selected_providers, vec![Provider::Codex]);
-    assert_eq!(loaded.selected_pet_id, "corgi");
+    assert_eq!(loaded.selected_pet_id, "bite");
     assert!(!loaded.bubble_enabled);
     assert!(loaded.start_at_login);
     assert!(loaded.notification_enabled);
     assert!(loaded.secondary_notification_enabled);
     assert_eq!(loaded.antigravity_group, None);
-    assert_eq!(loaded.display_as, DisplayAs::Used);
+    assert_eq!(loaded.display_as, DisplayAs::Remaining);
+    assert_eq!(loaded.desktop_style, DesktopStyle::Compact);
+    assert_eq!(loaded.appearance, Appearance::Auto);
+    assert!(loaded.bite_wander);
     assert_eq!(loaded.logical_position.x, -232.5);
 }
 
@@ -352,7 +356,7 @@ fn settings_reject_invalid_antigravity_group() {
 }
 
 #[test]
-fn idle_pet_with_antigravity_first_is_repaired_to_tabby() {
+fn idle_pet_with_antigravity_first_is_repaired_to_bite() {
     let dir = TempDir::new().expect("temp dir");
     let mut value = serde_json::to_value(Settings {
         selected_providers: vec![Provider::Antigravity],
@@ -368,7 +372,7 @@ fn idle_pet_with_antigravity_first_is_repaired_to_tabby() {
 
     let loaded = SettingsRepository::new(dir.path()).load().expect("load");
 
-    assert_eq!(loaded.selected_pet_id, "tabby");
+    assert_eq!(loaded.selected_pet_id, "bite");
 }
 
 #[test]
@@ -438,7 +442,7 @@ fn version_three_settings_migrate_to_the_current_schema() {
     let loaded = SettingsRepository::new(dir.path())
         .load()
         .expect("migrate v3");
-    assert_eq!(loaded.schema_version, 7);
+    assert_eq!(loaded.schema_version, 8);
 }
 
 /// The shape a machine on the previous build actually carries: the hotkey was
@@ -455,9 +459,9 @@ fn version_four_settings_drop_the_persisted_hotkey() {
 
     let loaded = SettingsRepository::new(dir.path()).load().expect("load v4");
 
-    assert_eq!(loaded.schema_version, 7);
+    assert_eq!(loaded.schema_version, 8);
     assert_eq!(loaded.selected_providers, vec![Provider::Codex]);
-    assert_eq!(loaded.selected_pet_id, "corgi");
+    assert_eq!(loaded.selected_pet_id, "bite");
     assert!(loaded.start_at_login);
     assert!(loaded.secondary_notification_enabled);
     assert_eq!(loaded.logical_position.x, -232.5);
@@ -477,7 +481,7 @@ fn version_four_settings_with_a_custom_hotkey_migrate_without_quarantine() {
 
     let loaded = SettingsRepository::new(dir.path()).load().expect("load v4");
 
-    assert_eq!(loaded.schema_version, 7);
+    assert_eq!(loaded.schema_version, 8);
     assert!(!loaded.bubble_enabled);
     assert_eq!(loaded.logical_position.x, 12.0);
     // A quarantine would leave the corrupt copy beside the rewritten file.
@@ -853,12 +857,91 @@ fn selected_pet_id_rejects_traversal_uppercase_and_excessive_length() {
 }
 
 #[test]
-fn default_settings_select_the_bundled_claude_pet() {
-    assert_eq!(Settings::default().selected_pet_id, "tabby");
+fn default_settings_select_bite_compact_and_remaining() {
+    let settings = Settings::default();
+    assert_eq!(settings.schema_version, 8);
+    assert_eq!(settings.selected_pet_id, "bite");
+    assert_eq!(settings.display_as, DisplayAs::Remaining);
+    assert_eq!(settings.desktop_style, DesktopStyle::Compact);
+    assert_eq!(settings.appearance, Appearance::Auto);
+    assert!(settings.bite_wander);
 }
 
 #[test]
-fn retired_cat_pet_id_is_migrated_to_tabby_and_rewritten() {
+fn retired_v1_pets_in_a_current_file_are_repaired_to_bite() {
+    for retired in ["tabby", "corgi", "momo"] {
+        let dir = TempDir::new().expect("temp dir");
+        let mut value = serde_json::to_value(Settings::default()).expect("serialize");
+        value["selected_pet_id"] = serde_json::json!(retired);
+        fs::write(
+            dir.path().join("settings.json"),
+            serde_json::to_vec(&value).expect("serialize"),
+        )
+        .expect("write settings");
+
+        let loaded = SettingsRepository::new(dir.path()).load().expect("load");
+
+        assert_eq!(loaded.selected_pet_id, "bite");
+    }
+}
+
+fn v7_settings() -> &'static str {
+    r#"{"schema_version":7,"selected_providers":["antigravity","claude"],"selected_pet_id":"corgi","bubble_enabled":false,"start_at_login":true,"notification_enabled":true,"secondary_notification_enabled":true,"antigravity_group":"Gemini Models","display_as":"used","logical_position":{"x":-232.5,"y":220.5}}"#
+}
+
+#[test]
+fn version_seven_settings_keep_their_values_and_gain_v8_defaults() {
+    let dir = TempDir::new().expect("temp dir");
+    fs::write(dir.path().join("settings.json"), v7_settings()).expect("write v7 settings");
+
+    let loaded = SettingsRepository::new(dir.path()).load().expect("load v7");
+
+    assert_eq!(loaded.schema_version, 8);
+    assert_eq!(
+        loaded.selected_providers,
+        vec![Provider::Antigravity, Provider::Claude]
+    );
+    assert_eq!(loaded.selected_pet_id, "bite");
+    assert!(!loaded.bubble_enabled);
+    assert!(loaded.start_at_login);
+    assert!(loaded.notification_enabled);
+    assert!(loaded.secondary_notification_enabled);
+    assert_eq!(loaded.antigravity_group.as_deref(), Some("Gemini Models"));
+    // v7 users chose a reading explicitly, so the new default must not override it.
+    assert_eq!(loaded.display_as, DisplayAs::Used);
+    assert_eq!(loaded.desktop_style, DesktopStyle::Compact);
+    assert_eq!(loaded.appearance, Appearance::Auto);
+    assert!(loaded.bite_wander);
+    assert_eq!(
+        loaded.logical_position,
+        LogicalPosition {
+            x: -232.5,
+            y: 220.5
+        }
+    );
+    assert!(fs::read_to_string(dir.path().join("settings.json"))
+        .expect("read")
+        .contains("\"schema_version\": 8"));
+}
+
+#[test]
+fn v8_style_appearance_and_wander_round_trip() {
+    let dir = TempDir::new().expect("temp dir");
+    let repository = SettingsRepository::new(dir.path());
+    let settings = Settings {
+        desktop_style: DesktopStyle::Minimal,
+        appearance: Appearance::Dark,
+        bite_wander: false,
+        ..Settings::default()
+    };
+
+    repository.save(&settings).expect("save settings");
+
+    assert_eq!(repository.load().expect("load"), settings);
+}
+
+#[test]
+fn retired_cat_pet_id_is_migrated_to_bite_and_rewritten() {
     let dir = TempDir::new().expect("temp dir");
     fs::write(
         dir.path().join("settings.json"),
@@ -868,14 +951,14 @@ fn retired_cat_pet_id_is_migrated_to_tabby_and_rewritten() {
 
     let loaded = SettingsRepository::new(dir.path()).load().unwrap();
 
-    assert_eq!(loaded.selected_pet_id, "tabby");
+    assert_eq!(loaded.selected_pet_id, "bite");
     assert!(fs::read_to_string(dir.path().join("settings.json"))
         .unwrap()
-        .contains("\"selected_pet_id\": \"tabby\""));
+        .contains("\"selected_pet_id\": \"bite\""));
 }
 
 #[test]
-fn version_two_settings_carrying_the_retired_cat_pet_migrate_to_tabby() {
+fn version_two_settings_carrying_the_retired_cat_pet_migrate_to_bite() {
     let dir = TempDir::new().expect("temp dir");
     fs::write(
         dir.path().join("settings.json"),
@@ -887,14 +970,14 @@ fn version_two_settings_carrying_the_retired_cat_pet_migrate_to_tabby() {
 
     // The V2 upgrade rewrites the file, then re-reads it so the current-schema
     // pass can repair the pet id the old file carried over.
-    assert_eq!(loaded.schema_version, 7);
-    assert_eq!(loaded.selected_pet_id, "tabby");
+    assert_eq!(loaded.schema_version, 8);
+    assert_eq!(loaded.selected_pet_id, "bite");
     assert!(loaded.notification_enabled);
     assert_eq!(loaded.logical_position, LogicalPosition { x: 4.0, y: 8.0 });
 }
 
 #[test]
-fn schema_three_idle_pet_is_reconciled_to_the_primary_provider() {
+fn schema_three_idle_pet_migrates_to_bite() {
     let dir = TempDir::new().expect("temp dir");
     fs::write(
         dir.path().join("settings.json"),
@@ -904,10 +987,10 @@ fn schema_three_idle_pet_is_reconciled_to_the_primary_provider() {
 
     let loaded = SettingsRepository::new(dir.path()).load().unwrap();
 
-    assert_eq!(loaded.selected_pet_id, "corgi");
+    assert_eq!(loaded.selected_pet_id, "bite");
     assert!(fs::read_to_string(dir.path().join("settings.json"))
         .unwrap()
-        .contains("\"selected_pet_id\": \"corgi\""));
+        .contains("\"selected_pet_id\": \"bite\""));
 }
 
 #[test]

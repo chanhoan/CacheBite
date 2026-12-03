@@ -2,6 +2,8 @@ import { convertFileSrc } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type {
+  Appearance,
+  DesktopStyle,
   Provider,
   DisplayAs,
   FailureClass,
@@ -34,7 +36,27 @@ export interface AppSettings {
   readonly secondaryNotificationsEnabled: boolean;
   readonly antigravityGroup: string | null;
   readonly displayAs: DisplayAs;
+  readonly desktopStyle: DesktopStyle;
+  readonly appearance: Appearance;
+  readonly biteWander: boolean;
   readonly logicalPosition: { readonly x: number; readonly y: number };
+}
+/** Which way the overlay grew from Bite's corner (`fit_overlay`). */
+export interface OverlayPlacement {
+  readonly horizontal: 'left' | 'right';
+  readonly vertical: 'up' | 'down';
+}
+export interface LogicalRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+/** The Minimal style's tray mirror: menu-bar title, tooltip, refresh spin. */
+export interface TrayStatus {
+  readonly title: string;
+  readonly tooltip: string;
+  readonly busy: boolean;
 }
 export interface HistoryPointModel {
   readonly usedPercent: number;
@@ -53,11 +75,6 @@ export interface HistoryModels {
 export interface PetPackageModel {
   readonly manifest: unknown;
   readonly assetBaseUrl: string;
-}
-/** Identity of an installed pet package, for the settings picker. */
-export interface PetSummaryModel {
-  readonly id: string;
-  readonly displayName: string;
 }
 export type CapabilityDiagnostic =
   | { readonly status: 'available' }
@@ -146,11 +163,13 @@ export interface AppGateway {
   listenProviderStates(
     next: (state: ProviderBackendStateWire) => void,
   ): Promise<() => void>;
+  /** A manual refresh started in some window (the popover's button). */
+  listenProviderRefreshing(
+    next: (provider: Provider) => void,
+  ): Promise<() => void>;
   getSettings(): Promise<AppSettings>;
   listenSettings(next: (settings: AppSettings) => void): Promise<() => void>;
   getPetPackage(): Promise<PetPackageModel>;
-  /** Authorized for the `panel` window only (`window::command_allowed`). */
-  listPetPackages(): Promise<readonly PetSummaryModel[]>;
   getPlatformCapabilities(): Promise<PlatformCapabilities>;
   updateSettings(settings: AppSettings): Promise<AppSettings>;
   getHistory(): Promise<HistoryModels>;
@@ -162,6 +181,22 @@ export interface AppGateway {
   ): Promise<() => void>;
   /** Authorized for the `overlay` window only (`window::command_allowed`). */
   togglePanel(): Promise<PanelVisibility>;
+  /**
+   * Opens the popover beside Bite; never hides it. Authorized for the
+   * `overlay` window only.
+   */
+  openPanel(): Promise<void>;
+  /**
+   * Sizes the overlay to its content, growing toward the screen centre, and
+   * records Bite's rect (logical, relative to the window) as the popover
+   * anchor. Authorized for the `overlay` window only.
+   */
+  fitOverlay(
+    size: { readonly width: number; readonly height: number },
+    bite: LogicalRect,
+  ): Promise<OverlayPlacement>;
+  /** Mirrors the tightest limit into the tray. Overlay only. */
+  updateTray(status: TrayStatus): Promise<void>;
   /**
    * Pops the native pet context menu at the cursor. Authorized for the
    * `overlay` window only (`window::command_allowed`); item actions are
@@ -203,6 +238,9 @@ type SettingsWire = {
   secondary_notification_enabled: boolean;
   antigravity_group: string | null;
   display_as: DisplayAs;
+  desktop_style: DesktopStyle;
+  appearance: Appearance;
+  bite_wander: boolean;
   logical_position: { x: number; y: number };
 };
 type HistoryWire = {
@@ -227,6 +265,9 @@ const fromSettings = (wire: SettingsWire): AppSettings => ({
   secondaryNotificationsEnabled: wire.secondary_notification_enabled,
   antigravityGroup: wire.antigravity_group,
   displayAs: wire.display_as,
+  desktopStyle: wire.desktop_style,
+  appearance: wire.appearance,
+  biteWander: wire.bite_wander,
   logicalPosition: wire.logical_position,
 });
 const toSettings = (settings: AppSettings): SettingsWire => ({
@@ -239,6 +280,9 @@ const toSettings = (settings: AppSettings): SettingsWire => ({
   secondary_notification_enabled: settings.secondaryNotificationsEnabled,
   antigravity_group: settings.antigravityGroup,
   display_as: settings.displayAs,
+  desktop_style: settings.desktopStyle,
+  appearance: settings.appearance,
+  bite_wander: settings.biteWander,
   logical_position: settings.logicalPosition,
 });
 const historySamples = (samples: HistorySampleWire[]): HistorySampleModel[] =>
@@ -263,6 +307,11 @@ export const tauriGateway: AppGateway = {
       next(event.payload),
     );
   },
+  async listenProviderRefreshing(next) {
+    return listen<Provider>('provider-refreshing', (event) =>
+      next(event.payload),
+    );
+  },
   async getSettings() {
     return fromSettings(await invokeNative<SettingsWire>('get_settings'));
   },
@@ -278,9 +327,6 @@ export const tauriGateway: AppGateway = {
       assetBaseUrl: `${convertFileSrc(wire.asset_base_url).replace(/\/$/, '')}/`,
     };
   },
-  // Already camelCase on the wire (`PetSummary` is `rename_all = "camelCase"`),
-  // so this needs no field mapping.
-  listPetPackages: () => invokeNative('list_pet_packages'),
   getPlatformCapabilities: () => invokeNative('get_platform_capabilities'),
   async updateSettings(settings) {
     return fromSettings(
@@ -349,6 +395,16 @@ export const tauriGateway: AppGateway = {
     };
   },
   togglePanel: () => invokeNative('toggle_panel'),
+  async openPanel() {
+    await invokeNative('open_panel');
+  },
+  fitOverlay: (size, bite) =>
+    invokeNative('fit_overlay', {
+      width: size.width,
+      height: size.height,
+      bite,
+    }),
+  updateTray: (status) => invokeNative('update_tray', { ...status }),
   showPetMenu: () => invokeNative('show_pet_menu'),
   resizePanel: (height) => {
     if (!Number.isFinite(height) || height <= 0) {

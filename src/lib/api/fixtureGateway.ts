@@ -1,52 +1,227 @@
-import type { AppGateway, ProviderBackendStateWire } from './gateway';
-import type { Provider } from '../contracts/domain';
+import type {
+  AppGateway,
+  AppSettings,
+  HostMetricsWire,
+  ProviderBackendStateWire,
+} from './gateway';
+import type {
+  DesktopStyle,
+  DisplayAs,
+  Provider,
+  ProviderSelection,
+} from '../contracts/domain';
 
+/**
+ * Deterministic renderer fixture for unit tests and the renderer E2E.
+ *
+ * Every number comes from the design artifact's own scenarios (Island, Shelf
+ * and Popover `renderVals`), so a fixture screen can be laid next to its
+ * artboard and compared value for value. Query parameters pick the variant:
+ *
+ * - `providers=1|2|3` — how many are selected, in Claude, Codex, Antigravity order
+ * - `scenario=healthy|calm|mixed|offline|loading`
+ * - `style=compact|full|minimal`, `displayAs=remaining|used`
+ *
+ * Defaults (`3`, `healthy`, `compact`, `remaining`) are the artifact's defaults.
+ */
+const MINUTE_MS = 60_000;
 const FIXTURE_NOW_MS = Date.now();
-const FIXTURE_CAPTURED_AT = new Date(FIXTURE_NOW_MS).toISOString();
-const FIXTURE_WEEKLY_RESET_AT = new Date(
-  FIXTURE_NOW_MS + (6 * 24 * 60 + 22 * 60 + 10) * 60_000,
-).toISOString();
+const ORDER: readonly Provider[] = ['claude', 'codex', 'antigravity'];
 
-const provider = (name: 'claude' | 'codex'): ProviderBackendStateWire => ({
-  provider: name,
-  revision: 1,
-  snapshot: {
-    provider: name,
-    plan_type: 'Fixture Pro',
-    session: {
-      used_percent: name === 'claude' ? 91 : 22,
-      window_minutes: 300,
-      resets_at: null,
-    },
-    weekly: {
-      used_percent: 48,
-      window_minutes: 10_080,
-      resets_at: FIXTURE_WEEKLY_RESET_AT,
-    },
-    captured_at: FIXTURE_CAPTURED_AT,
-    source: name === 'claude' ? 'oauth_api' : 'cli_rpc',
-    is_cached: false,
+type Scenario = 'healthy' | 'calm' | 'mixed' | 'offline' | 'loading';
+
+const query = (): URLSearchParams =>
+  new URLSearchParams(globalThis.location?.search ?? '');
+
+const pick = <T extends string>(
+  key: string,
+  allowed: readonly T[],
+  fallback: T,
+): T => {
+  const value = query().get(key);
+  return allowed.includes(value as T) ? (value as T) : fallback;
+};
+
+const scenario = (): Scenario =>
+  pick(
+    'scenario',
+    ['healthy', 'calm', 'mixed', 'offline', 'loading'],
+    'healthy',
+  );
+
+const selectionSize = (): 1 | 2 | 3 => {
+  const count = Number(query().get('providers'));
+  return count === 1 || count === 2 ? count : 3;
+};
+
+const inMinutes = (minutes: number): string =>
+  new Date(FIXTURE_NOW_MS + minutes * MINUTE_MS).toISOString();
+
+const minutesAgo = (minutes: number): string =>
+  new Date(FIXTURE_NOW_MS - minutes * MINUTE_MS).toISOString();
+
+interface ProviderFigures {
+  readonly plan: string | null;
+  readonly session: number;
+  readonly weekly: number;
+  /** Minutes until each window resets: 5-hour, weekly. */
+  readonly resets: readonly [number, number];
+  readonly groups?: readonly string[];
+}
+
+/** The artifact's `all`/`base` arrays, per scenario. */
+const figures = (provider: Provider, current: Scenario): ProviderFigures => {
+  switch (provider) {
+    case 'claude':
+      return {
+        plan: 'Max',
+        session: current === 'mixed' ? 92 : current === 'calm' ? 44 : 64,
+        weekly: current === 'mixed' ? 96 : current === 'calm' ? 52 : 81,
+        resets: [72, 2 * 1440 + 240],
+      };
+    case 'codex':
+      return {
+        plan: 'Plus',
+        session: 41,
+        weekly: 58,
+        resets: [220, 5 * 1440 + 60],
+      };
+    case 'antigravity':
+      return {
+        plan: null,
+        session: 5,
+        weekly: 28,
+        resets: [161, 5 * 1440 + 240],
+        groups: ['Gemini Models', 'Claude and GPT models'],
+      };
+  }
+};
+
+const withSnapshot = (
+  provider: Provider,
+  current: Scenario,
+  capturedMinutesAgo: number,
+  isCached: boolean,
+): ProviderBackendStateWire => {
+  const data = figures(provider, current);
+  return {
+    provider,
     revision: 1,
-  },
+    snapshot: {
+      provider,
+      plan_type: data.plan,
+      session: {
+        used_percent: data.session,
+        window_minutes: 300,
+        resets_at: inMinutes(data.resets[0]),
+      },
+      weekly: {
+        used_percent: data.weekly,
+        window_minutes: 10_080,
+        resets_at: inMinutes(data.resets[1]),
+      },
+      captured_at: minutesAgo(capturedMinutesAgo),
+      source: provider === 'claude' ? 'oauth_api' : 'cli_rpc',
+      is_cached: isCached,
+      revision: 1,
+      groups: data.groups ?? null,
+    },
+    failure_class: null,
+    unavailable_reason: null,
+    expired: false,
+    reset_pending: false,
+  };
+};
+
+const withoutSnapshot = (
+  provider: Provider,
+  revision: number,
+  reason: ProviderBackendStateWire['unavailable_reason'],
+): ProviderBackendStateWire => ({
+  provider,
+  revision,
+  snapshot: null,
   failure_class: null,
-  unavailable_reason: null,
+  unavailable_reason: reason,
   expired: false,
   reset_pending: false,
 });
 
-/**
- * An unconnected provider: no snapshot, only `not_installed`. The renderer
- * derives `unavailable` from that, which is what makes the panel drop its
- * column — the single-column layout has no other way to be reached.
- */
-const disconnected = (name: Provider): ProviderBackendStateWire => ({
-  provider: name,
-  revision: 1,
-  snapshot: null,
-  failure_class: null,
-  unavailable_reason: 'not_installed',
-  expired: false,
-  reset_pending: false,
+/** The backend state for one provider under the current scenario. */
+export const fixtureProviderState = (
+  provider: Provider,
+): ProviderBackendStateWire => {
+  const current = scenario();
+  const count = selectionSize();
+  // Revision 0 is the native "never collected" state: the renderer keeps the
+  // provider in `loading`, which is what a first launch looks like.
+  if (current === 'loading') return withoutSnapshot(provider, 0, null);
+  if (current === 'offline')
+    return {
+      ...withSnapshot(provider, current, 24, true),
+      failure_class: 'network',
+    };
+  if (current === 'mixed') {
+    // Popover-Variants: with two providers Codex needs sign-in; with three it
+    // is stale and Antigravity has no quota on this sign-in.
+    if (provider === 'codex' && count === 2)
+      return withoutSnapshot(provider, 1, 'not_signed_in');
+    if (provider === 'codex') return withSnapshot(provider, current, 41, true);
+    if (provider === 'antigravity')
+      return withoutSnapshot(provider, 1, 'no_quota');
+  }
+  return withSnapshot(provider, current, 2, false);
+};
+
+const fixtureSettings = (): AppSettings => ({
+  schemaVersion: 8,
+  selectedProviders: ORDER.slice(
+    0,
+    selectionSize(),
+  ) as unknown as ProviderSelection,
+  selectedPetId: 'bite',
+  bubblesEnabled: true,
+  startAtLogin: false,
+  notificationsEnabled: false,
+  secondaryNotificationsEnabled: false,
+  antigravityGroup: 'Gemini Models',
+  displayAs: pick<DisplayAs>('displayAs', ['remaining', 'used'], 'remaining'),
+  desktopStyle: pick<DesktopStyle>(
+    'style',
+    ['compact', 'full', 'minimal'],
+    'compact',
+  ),
+  appearance: 'light',
+  biteWander: true,
+  logicalPosition: { x: 0, y: 0 },
+});
+
+const GB = 1e9;
+
+/** CPU 24 / RAM 77 / Disk 94 and two volumes, as on every artboard. */
+const fixtureHost = (): HostMetricsWire => ({
+  cpu: { used_percent: 24, level: 'normal' },
+  ram: { used_percent: 77, level: 'warning' },
+  disk: { used_percent: 93.75, level: 'danger' },
+  volumes:
+    query().get('window') === 'panel'
+      ? [
+          {
+            volume_number: 1,
+            used_percent: 93.75,
+            level: 'danger',
+            total_bytes: 512 * GB,
+            available_bytes: 32 * GB,
+          },
+          {
+            volume_number: 2,
+            used_percent: 38,
+            level: 'normal',
+            total_bytes: 1000 * GB,
+            available_bytes: 620 * GB,
+          },
+        ]
+      : null,
 });
 
 export const rendererFixtureGateway: AppGateway = {
@@ -55,126 +230,48 @@ export const rendererFixtureGateway: AppGateway = {
     codex: 'fixture',
     antigravity: 'fixture',
   }),
-  getHostMetrics: async () => {
-    const disk = { used_percent: 93.75, level: 'danger' } as const;
-    const isPanel =
-      new URLSearchParams(window.location.search).get('window') === 'panel';
-    return {
-      cpu: { used_percent: 24, level: 'normal' },
-      ram: { used_percent: 77, level: 'warning' },
-      disk,
-      volumes: isPanel
-        ? [
-            {
-              ...disk,
-              volume_number: 1,
-              total_bytes: 512 * 2 ** 30,
-              available_bytes: 32 * 2 ** 30,
-            },
-          ]
-        : null,
-    };
-  },
+  getHostMetrics: async () => fixtureHost(),
   getProviderStates: async () => ({
-    claude: provider('claude'),
-    // Opened only by `?panel=single`. The default keeps both providers
-    // connected so every spec written against the two-column panel stays on it.
-    codex:
-      new URLSearchParams(window.location.search).get('panel') === 'single'
-        ? disconnected('codex')
-        : provider('codex'),
-    antigravity: disconnected('antigravity'),
+    claude: fixtureProviderState('claude'),
+    codex: fixtureProviderState('codex'),
+    antigravity: fixtureProviderState('antigravity'),
   }),
-  getSettings: async () => ({
-    schemaVersion: 7,
-    selectedPetId: 'fixture-pet',
-    bubblesEnabled: true,
-    startAtLogin: false,
-    notificationsEnabled: false,
-    secondaryNotificationsEnabled: false,
-    // Opt-in via `?ring=double`, the same query-parameter channel the toast
-    // layout spec uses below. Defaulting to one provider keeps every existing
-    // spec on the layout it was written against; the double-ring specs are the
-    // only place a real engine ever evaluates `offset-path`, the satellite's
-    // placement, or the z-order that carries the perspective — none of which
-    // jsdom computes.
-    selectedProviders:
-      new URLSearchParams(window.location.search).get('ring') === 'double'
-        ? ['claude', 'codex']
-        : ['claude'],
-    antigravityGroup: null,
-    displayAs: 'used',
-    logicalPosition: { x: 0, y: 0 },
-  }),
-  listenProviderStates: async (next) => {
-    if (new URLSearchParams(window.location.search).get('toast') === 'layout') {
-      queueMicrotask(() => {
-        const exhausted = provider('claude');
-        const snapshot = exhausted.snapshot;
-
-        if (!snapshot || !snapshot.session) {
-          return;
-        }
-
-        next({
-          ...exhausted,
-          revision: 2,
-          snapshot: {
-            ...snapshot,
-            revision: 2,
-            session: {
-              ...snapshot.session,
-              used_percent: 100,
-            },
-          },
-        });
-      });
-    }
-    return () => undefined;
-  },
+  getSettings: async () => fixtureSettings(),
+  listenProviderStates: async () => () => undefined,
+  listenProviderRefreshing: async () => () => undefined,
   listenSettings: async () => () => undefined,
   getPetPackage: async () => ({
     manifest: {
-      id: 'fixture-pet',
-      displayName: 'Fixture Pet',
-      defaultSize: { width: 160, height: 160 },
+      id: 'bite',
+      displayName: 'Bite',
+      defaultSize: { width: 128, height: 128 },
       animations: { idle: { type: 'image', source: 'idle.svg' } },
       states: {},
     },
-    assetBaseUrl: 'asset://localhost/pets/fixture-pet/',
+    assetBaseUrl: 'asset://localhost/pets/bite/',
   }),
-  listPetPackages: async () => [
-    { id: 'fixture-pet', displayName: 'Fixture Pet' },
-  ],
   getPlatformCapabilities: async () => ({
-    os: 'linux',
+    os: 'windows',
     always_on_top: { status: 'available' },
     fullscreen_detection: { status: 'available' },
     autostart: { status: 'available' },
     hide_show_hotkey: { status: 'available' },
   }),
   updateSettings: async (settings) => settings,
-  getHistory: async () => ({
-    claude: [
-      {
-        capturedAt: '2026-07-17T00:00:00Z',
-        session: { usedPercent: 91, startsNewSegment: false },
-        weekly: null,
-      },
-    ],
-    codex: [],
-    antigravity: [],
-  }),
+  getHistory: async () => ({ claude: [], codex: [], antigravity: [] }),
   refreshProvider: async () => undefined,
   startDragging: async () => undefined,
   listenPositionMoved: async () => () => undefined,
   togglePanel: async () => 'shown',
+  openPanel: async () => undefined,
+  fitOverlay: async () => ({ horizontal: 'right', vertical: 'up' }),
+  updateTray: async () => undefined,
   showPetMenu: async () => undefined,
   resizePanel: async () => undefined,
   hidePanel: async () => undefined,
   quit: async () => undefined,
   getUpdateState: async () => ({
-    currentVersion: '0.1.0-fixture',
+    currentVersion: '2.0.0',
     status: { status: 'up_to_date' },
   }),
   listenUpdateState: async () => () => undefined,

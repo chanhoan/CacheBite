@@ -5,12 +5,13 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use super::placement::{position_panel, snap_full_widget, PanelAnchor};
 use super::{ProviderState, RefreshService};
 use crate::{
     domain::{FailureClass, Provider, ProviderUsageSnapshot, UnavailableReason},
     store::{
-        HistoryRepository, HistoryStore, LogicalPosition, PetPackage, PetPackageRepository,
-        PetSummary, Settings, SettingsRepository,
+        DesktopStyle, HistoryRepository, HistoryStore, LogicalPosition, PetPackage,
+        PetPackageRepository, Settings, SettingsRepository,
     },
     window::{
         command_allowed, panel_toggle, CapabilityDiagnostic, HideShowHotkeyCapability,
@@ -21,13 +22,13 @@ use crate::{
 use serde::Serialize;
 
 pub const PROVIDER_STATE_EVENT: &str = "provider-state";
+/// Broadcast when a manual refresh starts, so the overlay — which never sees
+/// the popover's button — can show Bite nibbling and spin the tray.
+pub const PROVIDER_REFRESHING_EVENT: &str = "provider-refreshing";
 
-/// Gap between the pet and the panel, in logical pixels. Scaled by the
-/// monitor's factor before it reaches `anchor_panel`, which works in physical
-/// pixels throughout.
-const PANEL_ANCHOR_GAP_LOGICAL: f64 = 12.0;
-/// Fixed panel width in logical pixels. Only the height tracks content.
-const PANEL_WIDTH_LOGICAL: f64 = 380.0;
+/// Fixed popover width in logical pixels (Popover artboard: "340 wide, height
+/// follows content").
+const PANEL_WIDTH_LOGICAL: f64 = 340.0;
 /// How long `toggle_panel` waits for the renderer to report its measured height
 /// before revealing the panel anyway. A single misplaced frame beats a panel
 /// that never appears because the renderer failed to measure.
@@ -154,6 +155,8 @@ pub enum IpcError {
     PanelUnavailable,
     MenuUnavailable,
     SettingsRollbackFailed,
+    InvalidOverlaySize,
+    InvalidTrayText,
 }
 
 /// Saves first, then applies the one OS-facing setting that can fail. A failed
@@ -230,10 +233,13 @@ pub fn get_window_states(app: AppHandle) -> Result<Vec<WindowStateDto>, IpcError
 #[tauri::command]
 pub async fn refresh_provider(
     window: tauri::WebviewWindow,
+    app: AppHandle,
     service: State<'_, RefreshService>,
     provider: Provider,
 ) -> Result<(), IpcError> {
     authorize(&window, NativeCommand::RefreshProvider)?;
+    // Best-effort: a missed broadcast only costs the overlay its nibble.
+    let _ = app.emit(PROVIDER_REFRESHING_EVENT, provider);
     service
         .refresh_provider(provider)
         .await
@@ -277,15 +283,6 @@ pub fn get_pet_package(
 }
 
 #[tauri::command]
-pub fn list_pet_packages(
-    window: tauri::WebviewWindow,
-    pets: State<'_, PetPackageRepository>,
-) -> Result<Vec<PetSummary>, IpcError> {
-    authorize(&window, NativeCommand::ListPetPackages)?;
-    pets.list().map_err(|_| IpcError::PersistenceUnavailable)
-}
-
-#[tauri::command]
 pub fn get_platform_capabilities(
     window: tauri::WebviewWindow,
     hotkey: State<'_, HideShowHotkeyCapability>,
@@ -316,6 +313,14 @@ pub fn save_position(
     position: LogicalPosition,
 ) -> Result<(), IpcError> {
     authorize(&window, NativeCommand::SavePosition)?;
+    let docks = repository
+        .load()
+        .is_ok_and(|settings| settings.desktop_style == DesktopStyle::Full);
+    let position = if docks {
+        snap_full_widget(&window).unwrap_or(position)
+    } else {
+        position
+    };
     repository.save_position(position).map_err(|error| {
         if error.kind() == std::io::ErrorKind::InvalidData {
             IpcError::InvalidSettings
@@ -354,6 +359,7 @@ pub fn update_settings(
         },
     )?;
     service.apply_antigravity_schedule(&previous, &settings);
+    crate::tray::sync_visibility(&app, settings.desktop_style);
     // Persistence and OS integrations are committed at this point. Reporting
     // an event-delivery failure as a save failure would invite the caller to
     // retry a transaction that already succeeded.
@@ -485,12 +491,57 @@ pub fn toggle_panel(
     window: tauri::WebviewWindow,
     app: AppHandle,
     gate: State<'_, PanelLayoutGate>,
+    anchor: State<'_, PanelAnchor>,
 ) -> Result<PanelVisibility, IpcError> {
     authorize(&window, NativeCommand::TogglePanel)?;
+    anchor.use_bite();
     let panel = app
         .get_webview_window("panel")
         .ok_or(IpcError::PanelUnavailable)?;
     apply_panel_toggle(&window, &panel, &app, gate.inner())
+}
+
+/// Opens the popover from a single click on Bite (Full and Minimal styles).
+///
+/// Unlike the double-click this never hides: the renderer cannot know whether
+/// the popover is already up (it does not cache panel visibility), so a click
+/// that only ever opens is the one gesture that cannot surprise the user. An
+/// open popover is re-anchored to Bite, which also reclaims one opened from
+/// the tray.
+#[tauri::command]
+pub fn open_panel(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    gate: State<'_, PanelLayoutGate>,
+    anchor: State<'_, PanelAnchor>,
+) -> Result<PanelVisibility, IpcError> {
+    authorize(&window, NativeCommand::OpenPanel)?;
+    anchor.use_bite();
+    let panel = app
+        .get_webview_window("panel")
+        .ok_or(IpcError::PanelUnavailable)?;
+    match pending_panel_toggle(&panel, gate.inner()) {
+        PanelToggle::Hide => position_panel(&window, &panel)?,
+        PanelToggle::Show => begin_reveal(&window, &panel, &app, gate.inner())?,
+    }
+    Ok(PanelVisibility::Shown)
+}
+
+/// Toggles the popover from a tray-icon click, anchored to the icon (`rect`,
+/// physical screen pixels). Failures are swallowed like the menu's: a tray
+/// click has no caller to report to.
+pub fn toggle_panel_from_tray(app: &AppHandle, rect: crate::window::Rect) {
+    let (Some(overlay), Some(panel)) = (
+        app.get_webview_window("overlay"),
+        app.get_webview_window("panel"),
+    ) else {
+        return;
+    };
+    if let Some(anchor) = app.try_state::<PanelAnchor>() {
+        anchor.use_tray(rect);
+    }
+    let gate = app.state::<PanelLayoutGate>();
+    let _ = apply_panel_toggle(&overlay, &panel, app, gate.inner());
 }
 
 /// Toggles the usage panel from the pet context menu's panel item.
@@ -507,6 +558,9 @@ pub fn toggle_panel_from_menu(app: &AppHandle) {
         eprintln!("pet menu could not toggle the panel: window missing");
         return;
     };
+    if let Some(anchor) = app.try_state::<PanelAnchor>() {
+        anchor.use_bite();
+    }
     let gate = app.state::<PanelLayoutGate>();
     if apply_panel_toggle(&overlay, &panel, app, gate.inner()).is_err() {
         eprintln!("pet menu could not toggle the panel");
@@ -563,76 +617,6 @@ pub fn show_pet_menu(
     window
         .popup_menu(&menu)
         .map_err(|_| IpcError::MenuUnavailable)
-}
-
-pub(crate) fn position_panel(
-    anchor: &tauri::WebviewWindow,
-    panel: &tauri::WebviewWindow,
-) -> Result<(), IpcError> {
-    // Headless runners and some Wayland compositors report no monitor. Skipping
-    // placement there is deliberate — promoting it to an error would break the
-    // fixture jobs in native-smoke.yml.
-    let (Ok(Some(monitor)), Ok(position), Ok(pet_size), Ok(panel_size)) = (
-        anchor.current_monitor(),
-        anchor.outer_position(),
-        anchor.outer_size(),
-        panel.outer_size(),
-    ) else {
-        return Ok(());
-    };
-    let anchored = crate::window::anchor_panel(
-        crate::window::Rect {
-            x: f64::from(position.x),
-            y: f64::from(position.y),
-            width: f64::from(pet_size.width),
-            height: f64::from(pet_size.height),
-        },
-        crate::window::Size {
-            width: f64::from(panel_size.width),
-            height: f64::from(panel_size.height),
-        },
-        usable_area(&monitor),
-        PANEL_ANCHOR_GAP_LOGICAL * usable_scale(monitor.scale_factor()),
-    );
-    panel
-        .set_position(tauri::PhysicalPosition::new(
-            anchored.x.round() as i32,
-            anchored.y.round() as i32,
-        ))
-        .map_err(|_| IpcError::PanelUnavailable)
-}
-
-/// The monitor area left over once the taskbar, dock and menu bar are excluded.
-///
-/// Backends that cannot report a work area hand back `PhysicalRect::default()`,
-/// which is all zeroes. Taking that literally would clamp the panel into the
-/// top-left corner, so fall back to the full monitor instead.
-fn usable_area(monitor: &tauri::Monitor) -> crate::window::Rect {
-    let work_area = monitor.work_area();
-    if work_area.size.width > 0 && work_area.size.height > 0 {
-        return crate::window::Rect {
-            x: f64::from(work_area.position.x),
-            y: f64::from(work_area.position.y),
-            width: f64::from(work_area.size.width),
-            height: f64::from(work_area.size.height),
-        };
-    }
-    let position = monitor.position();
-    let size = monitor.size();
-    crate::window::Rect {
-        x: f64::from(position.x),
-        y: f64::from(position.y),
-        width: f64::from(size.width),
-        height: f64::from(size.height),
-    }
-}
-
-fn usable_scale(scale_factor: f64) -> f64 {
-    if scale_factor.is_finite() && scale_factor > 0.0 {
-        scale_factor
-    } else {
-        1.0
-    }
 }
 
 #[tauri::command]

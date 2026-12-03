@@ -1,0 +1,360 @@
+//! Where the v2 surfaces sit on screen: the shared popover (the `panel`
+//! window), the overlay as it grows and shrinks, and the Full widget's corner
+//! snap. Every rule is a pure function in `window/`; this module only reads the
+//! live window and monitor values and hands them over.
+
+use std::sync::Mutex;
+
+use serde::Serialize;
+use tauri::{Manager, State};
+
+use super::ipc::{authorize, IpcError};
+use crate::{
+    store::LogicalPosition,
+    window::{
+        fit_keeping_anchor, place_toward_center, snap_to_corner, HorizontalSide, NativeCommand,
+        Rect, Size, VerticalSide, PLACEMENT_MARGIN,
+    },
+};
+
+/// Gap between Bite (or the tray icon) and the popover, in logical pixels.
+const PANEL_ANCHOR_GAP_LOGICAL: f64 = 12.0;
+/// Distance from a work-area edge inside which a dropped Full widget docks
+/// (Style-Full: "화면 모서리 24px 안으로 끌면 자석처럼 붙음").
+const FULL_SNAP_THRESHOLD_LOGICAL: f64 = 24.0;
+/// Upper bound for a renderer-requested overlay size. The largest design
+/// surface is the Compact card at about 354×330; anything far past that is a
+/// renderer bug, not a layout.
+const MAX_OVERLAY_LOGICAL: f64 = 1024.0;
+
+/// What the popover opens beside.
+///
+/// The overlay window is larger than Bite (the capsule, the widget, the walking
+/// room), so the renderer reports Bite's own rect through `fit_overlay`. A
+/// popover opened from the tray anchors to the tray icon instead until the next
+/// Bite gesture claims it back.
+#[derive(Default)]
+pub struct PanelAnchor {
+    state: Mutex<AnchorState>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct AnchorState {
+    /// Bite's rect in logical pixels relative to the overlay window.
+    bite: Option<Rect>,
+    /// The tray icon's rect in physical screen pixels.
+    tray: Option<Rect>,
+}
+
+impl PanelAnchor {
+    /// Anchors the next placements to Bite.
+    pub fn use_bite(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.tray = None;
+        }
+    }
+
+    /// Anchors the next placements to the tray icon at `rect` (physical).
+    pub fn use_tray(&self, rect: Rect) {
+        if let Ok(mut state) = self.state.lock() {
+            state.tray = Some(rect);
+        }
+    }
+
+    /// Records Bite's new rect and returns the one it replaces.
+    fn replace_bite(&self, rect: Rect) -> Option<Rect> {
+        self.state
+            .lock()
+            .ok()
+            .and_then(|mut state| state.bite.replace(rect))
+    }
+
+    fn snapshot(&self) -> AnchorState {
+        self.state.lock().map(|state| *state).unwrap_or_default()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct OverlayPlacementDto {
+    pub horizontal: HorizontalSide,
+    pub vertical: VerticalSide,
+}
+
+/// Places the popover beside its anchor, toward the screen centre, inside the
+/// work area (Placement rules 1–4, 6, 7).
+///
+/// Headless runners and some Wayland compositors report no monitor. Skipping
+/// placement there is deliberate — promoting it to an error would break the
+/// fixture jobs in native-smoke.yml.
+pub(crate) fn position_panel(
+    overlay: &tauri::WebviewWindow,
+    panel: &tauri::WebviewWindow,
+) -> Result<(), IpcError> {
+    let anchor_state = overlay
+        .app_handle()
+        .try_state::<PanelAnchor>()
+        .map(|anchor| anchor.snapshot())
+        .unwrap_or_default();
+    let monitor = match anchor_state.tray {
+        Some(tray) => overlay.monitor_from_point(tray.x, tray.y),
+        None => overlay.current_monitor(),
+    };
+    let (Ok(Some(monitor)), Ok(panel_size)) = (monitor, panel.outer_size()) else {
+        return Ok(());
+    };
+    let scale = usable_scale(monitor.scale_factor());
+    let anchor = match anchor_state.tray {
+        Some(tray) => tray,
+        None => {
+            let Some(window) = window_rect(overlay) else {
+                return Ok(());
+            };
+            bite_on_screen(window, anchor_state.bite, scale)
+        }
+    };
+    let requested = Size {
+        width: f64::from(panel_size.width),
+        height: f64::from(panel_size.height),
+    };
+    let placed = place_toward_center(
+        anchor,
+        requested,
+        usable_area(&monitor),
+        PANEL_ANCHOR_GAP_LOGICAL * scale,
+        PLACEMENT_MARGIN * scale,
+    );
+    if placed.rect.height < requested.height {
+        // Taller than the work area: cut to fit and let the popover scroll.
+        panel
+            .set_size(tauri::PhysicalSize::new(
+                placed.rect.width.round() as u32,
+                placed.rect.height.round() as u32,
+            ))
+            .map_err(|_| IpcError::PanelUnavailable)?;
+    }
+    panel
+        .set_position(tauri::PhysicalPosition::new(
+            placed.rect.x.round() as i32,
+            placed.rect.y.round() as i32,
+        ))
+        .map_err(|_| IpcError::PanelUnavailable)
+}
+
+/// Bite's rect on screen: the reported rect offset by the window origin, or the
+/// whole window before the renderer has reported one.
+fn bite_on_screen(window: Rect, bite: Option<Rect>, scale: f64) -> Rect {
+    match bite {
+        Some(bite) => Rect {
+            x: window.x + bite.x * scale,
+            y: window.y + bite.y * scale,
+            width: bite.width * scale,
+            height: bite.height * scale,
+        },
+        None => window,
+    }
+}
+
+/// Resizes the overlay to the renderer's measured content, keeping Bite where
+/// it stands on screen, and reports which way the content should extend so the
+/// renderer can lay it out toward the screen centre.
+#[tauri::command]
+pub fn fit_overlay(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    anchor: State<'_, PanelAnchor>,
+    width: f64,
+    height: f64,
+    bite: Rect,
+) -> Result<OverlayPlacementDto, IpcError> {
+    authorize(&window, NativeCommand::FitOverlay)?;
+    if !valid_extent(width) || !valid_extent(height) || !valid_bite(bite) {
+        return Err(IpcError::InvalidOverlaySize);
+    }
+    let previous = anchor.replace_bite(bite);
+    let fallback = OverlayPlacementDto {
+        horizontal: HorizontalSide::Right,
+        vertical: VerticalSide::Up,
+    };
+    let (Ok(Some(monitor)), Some(current)) = (window.current_monitor(), window_rect(&window))
+    else {
+        window
+            .set_size(tauri::LogicalSize::new(width.ceil(), height.ceil()))
+            .map_err(|_| IpcError::PanelUnavailable)?;
+        return Ok(fallback);
+    };
+    let scale = usable_scale(monitor.scale_factor());
+    let physical = |rect: Rect| Rect {
+        x: rect.x * scale,
+        y: rect.y * scale,
+        width: rect.width * scale,
+        height: rect.height * scale,
+    };
+    // Bite keeps its place on screen; the window moves around it.
+    let placed = fit_keeping_anchor(
+        current,
+        previous.map(physical),
+        physical(bite),
+        Size {
+            width: (width * scale).ceil(),
+            height: (height * scale).ceil(),
+        },
+        usable_area(&monitor),
+        PLACEMENT_MARGIN * scale,
+    );
+    window
+        .set_size(tauri::PhysicalSize::new(
+            placed.rect.width.round() as u32,
+            placed.rect.height.round() as u32,
+        ))
+        .map_err(|_| IpcError::PanelUnavailable)?;
+    window
+        .set_position(tauri::PhysicalPosition::new(
+            placed.rect.x.round() as i32,
+            placed.rect.y.round() as i32,
+        ))
+        .map_err(|_| IpcError::PanelUnavailable)?;
+    if let Some(panel) = app.get_webview_window("panel") {
+        if panel.is_visible().unwrap_or(false) {
+            position_panel(&window, &panel)?;
+        }
+    }
+    Ok(OverlayPlacementDto {
+        horizontal: placed.horizontal,
+        vertical: placed.vertical,
+    })
+}
+
+/// Docks the Full widget to a nearby corner and returns the logical position
+/// to persist, or `None` when it was left where it was dropped.
+// ponytail: runs on the renderer's debounced save, which also fires during a
+// drag that pauses for 250 ms; a drag-end signal from the OS would be exact.
+pub(crate) fn snap_full_widget(window: &tauri::WebviewWindow) -> Option<LogicalPosition> {
+    let monitor = window.current_monitor().ok()??;
+    let current = window_rect(window)?;
+    let scale = usable_scale(monitor.scale_factor());
+    let snapped = snap_to_corner(
+        current,
+        usable_area(&monitor),
+        FULL_SNAP_THRESHOLD_LOGICAL * scale,
+        PLACEMENT_MARGIN * scale,
+    );
+    if snapped.x == current.x && snapped.y == current.y {
+        return None;
+    }
+    window
+        .set_position(tauri::PhysicalPosition::new(
+            snapped.x.round() as i32,
+            snapped.y.round() as i32,
+        ))
+        .ok()?;
+    Some(LogicalPosition {
+        x: snapped.x / scale,
+        y: snapped.y / scale,
+    })
+}
+
+fn window_rect(window: &tauri::WebviewWindow) -> Option<Rect> {
+    let position = window.outer_position().ok()?;
+    let size = window.outer_size().ok()?;
+    Some(Rect {
+        x: f64::from(position.x),
+        y: f64::from(position.y),
+        width: f64::from(size.width),
+        height: f64::from(size.height),
+    })
+}
+
+fn valid_extent(value: f64) -> bool {
+    value.is_finite() && value > 0.0 && value <= MAX_OVERLAY_LOGICAL
+}
+
+fn valid_bite(rect: Rect) -> bool {
+    [rect.x, rect.y]
+        .iter()
+        .all(|value| value.is_finite() && *value >= 0.0)
+        && valid_extent(rect.width)
+        && valid_extent(rect.height)
+}
+
+/// The monitor area left over once the taskbar, dock and menu bar are excluded.
+///
+/// Backends that cannot report a work area hand back `PhysicalRect::default()`,
+/// which is all zeroes. Taking that literally would clamp the panel into the
+/// top-left corner, so fall back to the full monitor instead.
+fn usable_area(monitor: &tauri::Monitor) -> Rect {
+    let work_area = monitor.work_area();
+    if work_area.size.width > 0 && work_area.size.height > 0 {
+        return Rect {
+            x: f64::from(work_area.position.x),
+            y: f64::from(work_area.position.y),
+            width: f64::from(work_area.size.width),
+            height: f64::from(work_area.size.height),
+        };
+    }
+    let position = monitor.position();
+    let size = monitor.size();
+    Rect {
+        x: f64::from(position.x),
+        y: f64::from(position.y),
+        width: f64::from(size.width),
+        height: f64::from(size.height),
+    }
+}
+
+fn usable_scale(scale_factor: f64) -> f64 {
+    if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bite_rect_is_offset_by_the_window_and_scaled() {
+        let window = Rect {
+            x: 100.0,
+            y: 200.0,
+            width: 600.0,
+            height: 300.0,
+        };
+        let bite = Rect {
+            x: 10.0,
+            y: 20.0,
+            width: 52.0,
+            height: 52.0,
+        };
+        assert_eq!(
+            bite_on_screen(window, Some(bite), 1.5),
+            Rect {
+                x: 115.0,
+                y: 230.0,
+                width: 78.0,
+                height: 78.0
+            }
+        );
+        assert_eq!(bite_on_screen(window, None, 1.5), window);
+    }
+
+    #[test]
+    fn overlay_requests_outside_the_design_range_are_rejected() {
+        assert!(valid_extent(354.0));
+        assert!(!valid_extent(0.0));
+        assert!(!valid_extent(-1.0));
+        assert!(!valid_extent(f64::NAN));
+        assert!(!valid_extent(MAX_OVERLAY_LOGICAL + 1.0));
+        let bite = |x: f64, width: f64| Rect {
+            x,
+            y: 0.0,
+            width,
+            height: 52.0,
+        };
+        assert!(valid_bite(bite(0.0, 52.0)));
+        assert!(!valid_bite(bite(-1.0, 52.0)));
+        assert!(!valid_bite(bite(f64::INFINITY, 52.0)));
+        assert!(!valid_bite(bite(0.0, 0.0)));
+    }
+}

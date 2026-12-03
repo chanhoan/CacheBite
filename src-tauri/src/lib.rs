@@ -3,6 +3,8 @@ pub mod domain;
 mod host;
 pub mod refresh;
 pub mod store;
+#[cfg(feature = "tauri-ipc")]
+mod tray;
 pub mod update;
 pub mod window;
 
@@ -21,12 +23,14 @@ fn apply_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<t
         refresh::ipc::get_settings,
         refresh::ipc::get_history,
         refresh::ipc::get_pet_package,
-        refresh::ipc::list_pet_packages,
         refresh::ipc::get_platform_capabilities,
         refresh::ipc::save_position,
         refresh::ipc::refresh_provider,
         refresh::ipc::update_settings,
         refresh::ipc::toggle_panel,
+        refresh::ipc::open_panel,
+        refresh::placement::fit_overlay,
+        tray::update_tray,
         refresh::ipc::show_pet_menu,
         refresh::ipc::resize_panel,
         refresh::ipc::hide_panel,
@@ -47,12 +51,14 @@ fn apply_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<t
         refresh::ipc::get_settings,
         refresh::ipc::get_history,
         refresh::ipc::get_pet_package,
-        refresh::ipc::list_pet_packages,
         refresh::ipc::get_platform_capabilities,
         refresh::ipc::save_position,
         refresh::ipc::refresh_provider,
         refresh::ipc::update_settings,
         refresh::ipc::toggle_panel,
+        refresh::ipc::open_panel,
+        refresh::placement::fit_overlay,
+        tray::update_tray,
         refresh::ipc::show_pet_menu,
         refresh::ipc::resize_panel,
         refresh::ipc::hide_panel,
@@ -132,6 +138,19 @@ pub fn run() {
             app.manage(window::HideShowHotkeyCapability(register_default_hotkey(
                 app.handle(),
             )));
+            // Before the window positions are restored: restoring places the
+            // panel, which reads the anchor through `try_state`.
+            app.manage(refresh::placement::PanelAnchor::default());
+            let desktop_style = settings_repository
+                .load()
+                .map(|settings| settings.desktop_style)
+                .unwrap_or_default();
+            if let Err(error) = tray::install(app.handle(), desktop_style) {
+                // Linux without an indicator host has no tray; Bite's own
+                // click still opens the popover.
+                eprintln!("tray icon unavailable: {error}");
+            }
+            follow_overlay_with_panel(app.handle());
             let antigravity_auto = settings_repository.load().ok().is_some_and(|settings| {
                 restore_window_positions(app, &settings);
                 settings
@@ -451,7 +470,13 @@ fn start_fullscreen_monitor(app: tauri::AppHandle) {
 /// dropped, paired with the display name their stock build carried. Removing
 /// them keeps a stale copy from appearing in the settings picker beside its
 /// replacement.
-const RETIRED_PETS: &[(&str, &str)] = &[("cat", "Cat")];
+const RETIRED_PETS: &[(&str, &str)] = &[
+    ("cat", "Cat"),
+    // v2 bundles Bite alone (product decision D4, 2026-12-03).
+    ("tabby", "Tabby"),
+    ("corgi", "Corgi"),
+    ("momo", "Momo"),
+];
 
 /// Deletes installed copies of retired packages, but only while they are still
 /// stock.
@@ -626,7 +651,35 @@ fn restore_window_positions(app: &tauri::App, settings: &store::Settings) {
     // Share the placement policy with toggle_panel/resize_panel rather than
     // reimplementing it here — this path used the full monitor bounds and a
     // separately scaled gap, so the two disagreed on HiDPI displays.
-    let _ = refresh::ipc::position_panel(&overlay, &panel);
+    let _ = refresh::placement::position_panel(&overlay, &panel);
+}
+
+/// Re-places an open popover whenever Bite's window moves or changes DPI
+/// (Placement rule 7: "when Bite moves, and when displays or DPI change").
+fn follow_overlay_with_panel(app: &tauri::AppHandle) {
+    use tauri::Manager;
+
+    let Some(overlay) = app.get_webview_window("overlay") else {
+        return;
+    };
+    let handle = app.clone();
+    overlay.on_window_event(move |event| {
+        if !matches!(
+            event,
+            tauri::WindowEvent::Moved(_) | tauri::WindowEvent::ScaleFactorChanged { .. }
+        ) {
+            return;
+        }
+        let (Some(overlay), Some(panel)) = (
+            handle.get_webview_window("overlay"),
+            handle.get_webview_window("panel"),
+        ) else {
+            return;
+        };
+        if panel.is_visible().unwrap_or(false) {
+            let _ = refresh::placement::position_panel(&overlay, &panel);
+        }
+    });
 }
 
 fn platform_home_dir() -> Option<std::path::PathBuf> {
@@ -917,24 +970,24 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let bundled = temp.path().join("resources/pets");
         let app_data = temp.path().join("app-data");
-        for package_id in ["tabby", "corgi"] {
-            write_bundled_manifest(&bundled, package_id, "Tabby", 1);
+        for package_id in ["bite", "sample"] {
+            write_bundled_manifest(&bundled, package_id, "Bite", 1);
         }
         fs::write(
-            bundled.join("tabby/frames/tabby_idle_01.png"),
+            bundled.join("bite/frames/bite_idle_01.png"),
             "bundled frame",
         )
         .unwrap();
 
-        // Installed stock tabby already at version 1 with current frame naming.
-        fs::create_dir_all(app_data.join("pets/tabby/frames")).unwrap();
+        // Installed stock bite already at version 1 with current frame naming.
+        fs::create_dir_all(app_data.join("pets/bite/frames")).unwrap();
         fs::write(
-            app_data.join("pets/tabby/manifest.json"),
-            r#"{"id":"tabby","displayName":"Tabby","version":1,"defaultSize":{"width":128,"height":128},"animations":{"idle":{"type":"image","source":"frames/tabby_idle_01.png"}},"states":{}}"#,
+            app_data.join("pets/bite/manifest.json"),
+            r#"{"id":"bite","displayName":"Bite","version":1,"defaultSize":{"width":128,"height":128},"animations":{"idle":{"type":"image","source":"frames/bite_idle_01.png"}},"states":{}}"#,
         )
         .unwrap();
         fs::write(
-            app_data.join("pets/tabby/frames/tabby_idle_01.png"),
+            app_data.join("pets/bite/frames/bite_idle_01.png"),
             "kept frame",
         )
         .unwrap();
@@ -942,7 +995,7 @@ mod tests {
         super::install_bundled_pet_packages(temp.path(), &app_data).unwrap();
 
         assert_eq!(
-            fs::read_to_string(app_data.join("pets/tabby/frames/tabby_idle_01.png")).unwrap(),
+            fs::read_to_string(app_data.join("pets/bite/frames/bite_idle_01.png")).unwrap(),
             "kept frame"
         );
     }

@@ -21,14 +21,17 @@ except ImportError:  # pragma: no cover - fallback for environments without the 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ROOT = PROJECT_ROOT / "docs" / "UI-plan" / "assets" / "pet"
 OUTPUT_ROOT = PROJECT_ROOT / "src-tauri" / "resources" / "pets"
-# Package id -> source art directory. The `tabby` package is built from the
-# `cat` artwork: the package was renamed, the source images were not.
-PET_SOURCES = {
-    "tabby": "cat",
-    "corgi": "corgi",
-    # The momo sources are ChatGPT sheet art split and aligned per frame.
-    "momo": "momo",
-}
+# Package id -> source art directory for the v1 keyed-frame pets. v2 retired
+# them all (Bite is the only bundled mascot), so nothing is built from here;
+# the source art and the keying helpers stay for reference.
+PET_SOURCES: dict[str, str] = {}
+
+# Bite: a 12-column sprite sheet plus the clip manifest that came with it.
+BITE_SOURCE = SOURCE_ROOT / "bite"
+BITE_ID = "bite"
+ICON_ROOT = PROJECT_ROOT / "src-tauri" / "icons"
+# Tray "refreshing" spin: the 16px icon turned in eight 45-degree steps.
+TRAY_SPIN_STEPS = 8
 STATE_SOURCES = {
     "idle": "idle",
     "idle_warn": "warn",
@@ -258,10 +261,77 @@ def build_package(package_id: str, source_pet: str) -> None:
     )
 
 
+def build_bite() -> None:
+    """Slice the Bite sheet into per-frame PNGs and map every clip to them.
+
+    The asset protocol scope only serves `pets/*/frames/*.png`, so the sheet is
+    cut into files rather than shipped whole. Clip frame lists keep their
+    repeats: the manifest plays a clip by walking its list.
+    """
+    sprite = json.loads((BITE_SOURCE / "clips.json").read_text(encoding="utf-8"))
+    width, height = sprite["frameWidth"], sprite["frameHeight"]
+    columns = sprite["columns"]
+    package_root = OUTPUT_ROOT / BITE_ID
+    if package_root.exists():
+        shutil.rmtree(package_root)
+    frames_root = package_root / "frames"
+    frames_root.mkdir(parents=True)
+    with Image.open(BITE_SOURCE / "Bite-sprites.webp") as sheet:
+        rgba = sheet.convert("RGBA")
+        for index in range(sprite["frameCount"]):
+            left, top = (index % columns) * width, (index // columns) * height
+            frame = rgba.crop((left, top, left + width, top + height))
+            palette_frame(frame).save(
+                frames_root / f"{BITE_ID}_{index:02}.png", format="PNG", optimize=True
+            )
+    animations = {
+        clip: {
+            "type": "frames",
+            "frames": [f"frames/{BITE_ID}_{index:02}.png" for index in spec["frames"]],
+            "frameDurationMs": round(1000 / spec["fps"]),
+        }
+        for clip, spec in sprite["clips"].items()
+    }
+    manifest = {
+        "id": BITE_ID,
+        "displayName": "Bite",
+        "version": PACKAGE_VERSION,
+        "defaultSize": {"width": 128, "height": 128},
+        "animations": animations,
+        "states": {
+            "idle": "idle",
+            "idle_warn": "warn",
+            "idle_critical": "critical",
+            "idle_exhausted": "critical",
+            "sleep": "sleep",
+            "dragging": "drag",
+        },
+    }
+    # LF on every platform: the repo pins JSON to LF (.gitattributes, Prettier),
+    # and `write_text` would emit CRLF on Windows.
+    with open(
+        package_root / "manifest.json", "w", encoding="utf-8", newline="\n"
+    ) as out:
+        out.write(json.dumps(manifest, indent=2) + "\n")
+
+
+def build_tray_icons() -> None:
+    """Copy the 16px tray icon and render its eight-step refresh spin."""
+    with Image.open(BITE_SOURCE / "tray-16.png") as icon:
+        rgba = icon.convert("RGBA")
+        rgba.save(ICON_ROOT / "tray-bite-16.png", format="PNG", optimize=True)
+        for step in range(TRAY_SPIN_STEPS):
+            turned = rgba.rotate(-step * 360 / TRAY_SPIN_STEPS, Image.Resampling.BICUBIC)
+            turned.save(
+                ICON_ROOT / f"tray-bite-spin-{step}.png", format="PNG", optimize=True
+            )
+
+
 def main() -> None:
-    cleanup_source_frames()
     for package_id, source_pet in PET_SOURCES.items():
         build_package(package_id, source_pet)
+    build_bite()
+    build_tray_icons()
 
 
 if __name__ == "__main__":

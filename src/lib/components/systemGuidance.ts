@@ -1,12 +1,12 @@
 import type { FailureClass, Provider } from '../contracts/domain';
 import type { SystemState } from '../state/engine';
 
-const CLI_NAME: Record<Provider, string> = {
+export const CLI_NAME: Record<Provider, string> = {
   claude: 'Claude',
   codex: 'Codex',
   antigravity: 'Antigravity',
 };
-const SIGN_IN_COMMAND: Record<Provider, string> = {
+export const SIGN_IN_COMMAND: Record<Provider, string> = {
   claude: 'claude login',
   codex: 'codex login',
   antigravity: 'agy',

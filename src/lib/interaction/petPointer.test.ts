@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   beginPointer,
+  classifyClick,
   pointerButtonsReleased,
   updatePointer,
 } from './petPointer';
@@ -35,5 +36,14 @@ describe('pet pointer policy', () => {
     expect(pointerButtonsReleased(0)).toBe(true);
     expect(pointerButtonsReleased(1)).toBe(false);
     expect(pointerButtonsReleased(3)).toBe(false);
+  });
+});
+
+describe('click classification', () => {
+  it('treats a second click within 300 ms as a double-click', () => {
+    expect(classifyClick(null, 1_000)).toBe('single-pending');
+    expect(classifyClick(1_000, 1_200)).toBe('double');
+    expect(classifyClick(1_000, 1_300)).toBe('double');
+    expect(classifyClick(1_000, 1_301)).toBe('single-pending');
   });
 });

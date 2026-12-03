@@ -10,6 +10,7 @@ import {
 } from './engine';
 import {
   PROVIDER_NAME,
+  moveProvider,
   withPrimary,
   type ProviderUiSnapshot,
 } from '../contracts/domain';
@@ -451,5 +452,23 @@ describe('PROVIDER_NAME', () => {
       codex: 'Codex',
       antigravity: 'Antigravity',
     });
+  });
+});
+
+describe('provider order', () => {
+  it('moves a selection without emptying or duplicating it', () => {
+    expect(moveProvider(['claude', 'codex', 'antigravity'], 2, 0)).toEqual([
+      'antigravity',
+      'claude',
+      'codex',
+    ]);
+    expect(moveProvider(['claude', 'codex'], 0, 1)).toEqual([
+      'codex',
+      'claude',
+    ]);
+    const selection = ['claude', 'codex'] as const;
+    expect(moveProvider(selection, 0, 0)).toBe(selection);
+    expect(moveProvider(selection, 0, 5)).toBe(selection);
+    expect(moveProvider(selection, -1, 0)).toBe(selection);
   });
 });

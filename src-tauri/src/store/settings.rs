@@ -9,7 +9,15 @@ use serde::{Deserialize, Serialize};
 use super::{path_lock, quarantine, write_json_atomically};
 use crate::domain::{is_valid_group_name, is_valid_pet_id, Provider};
 
-const SETTINGS_SCHEMA_VERSION: u32 = 7;
+const SETTINGS_SCHEMA_VERSION: u32 = 8;
+
+/// The only bundled mascot since v2 retired tabby, corgi and momo.
+const DEFAULT_PET_ID: &str = "bite";
+
+/// Ids that no longer name a bundled package: `idle` (an animation key an early
+/// build wrote as a package id), `cat` (renamed to `tabby`), and the v1 pets v2
+/// retired. Each is repaired to Bite on load.
+const RETIRED_PET_IDS: &[&str] = &["idle", "cat", "tabby", "corgi", "momo"];
 
 /// Schema v6's ring count, kept only so a v6 file can be migrated: `double`
 /// meant "also show the other provider", which becomes a second selection.
@@ -24,9 +32,29 @@ enum RingMode {
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DisplayAs {
-    #[default]
     Used,
+    #[default]
     Remaining,
+}
+
+/// How much of CacheBite lives on the desktop (Settings → Desktop style).
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DesktopStyle {
+    Minimal,
+    #[default]
+    Compact,
+    Full,
+}
+
+/// Light, dark, or follow the system (Settings → Appearance).
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Appearance {
+    #[default]
+    Auto,
+    Light,
+    Dark,
 }
 
 const MAX_SELECTED_PROVIDERS: usize = 3;
@@ -58,6 +86,10 @@ pub struct Settings {
     pub secondary_notification_enabled: bool,
     pub antigravity_group: Option<String>,
     pub display_as: DisplayAs,
+    pub desktop_style: DesktopStyle,
+    pub appearance: Appearance,
+    /// Whether Bite may pick the walk clips (Settings → Let Bite wander).
+    pub bite_wander: bool,
     pub logical_position: LogicalPosition,
 }
 
@@ -66,16 +98,37 @@ impl Default for Settings {
         Self {
             schema_version: SETTINGS_SCHEMA_VERSION,
             selected_providers: vec![Provider::Claude],
-            selected_pet_id: "tabby".into(),
+            selected_pet_id: DEFAULT_PET_ID.into(),
             bubble_enabled: true,
             start_at_login: false,
             notification_enabled: false,
             secondary_notification_enabled: false,
             antigravity_group: None,
-            display_as: DisplayAs::Used,
+            display_as: DisplayAs::default(),
+            desktop_style: DesktopStyle::default(),
+            appearance: Appearance::default(),
+            bite_wander: true,
             logical_position: LogicalPosition::default(),
         }
     }
+}
+
+/// Schema v7 is v8 minus the desktop style, appearance and wander switches.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SettingsV7 {
+    schema_version: u32,
+    selected_providers: Vec<Provider>,
+    /// Read only to accept old files; v2 always migrates to Bite.
+    #[allow(dead_code)]
+    selected_pet_id: String,
+    bubble_enabled: bool,
+    start_at_login: bool,
+    notification_enabled: bool,
+    secondary_notification_enabled: bool,
+    antigravity_group: Option<String>,
+    display_as: DisplayAs,
+    logical_position: LogicalPosition,
 }
 
 #[derive(Deserialize)]
@@ -83,6 +136,8 @@ impl Default for Settings {
 struct SettingsV6 {
     schema_version: u32,
     primary_provider: Provider,
+    /// Read only to accept old files; v2 always migrates to Bite.
+    #[allow(dead_code)]
     selected_pet_id: String,
     bubble_enabled: bool,
     start_at_login: bool,
@@ -96,6 +151,7 @@ struct SettingsV6 {
 #[serde(deny_unknown_fields)]
 struct LegacySettings {
     primary_provider: Provider,
+    #[allow(dead_code)]
     pet_id: String,
     show_bubbles: bool,
     start_at_login: bool,
@@ -107,6 +163,8 @@ struct LegacySettings {
 struct SettingsV1 {
     schema_version: u32,
     primary_provider: Provider,
+    /// Read only to accept old files; v2 always migrates to Bite.
+    #[allow(dead_code)]
     selected_pet_id: String,
     bubble_enabled: bool,
     start_at_login: bool,
@@ -118,6 +176,8 @@ struct SettingsV1 {
 struct SettingsV2 {
     schema_version: u32,
     primary_provider: Provider,
+    /// Read only to accept old files; v2 always migrates to Bite.
+    #[allow(dead_code)]
     selected_pet_id: String,
     bubble_enabled: bool,
     start_at_login: bool,
@@ -135,6 +195,8 @@ struct SettingsV2 {
 struct SettingsV4 {
     schema_version: u32,
     primary_provider: Provider,
+    /// Read only to accept old files; v2 always migrates to Bite.
+    #[allow(dead_code)]
     selected_pet_id: String,
     bubble_enabled: bool,
     start_at_login: bool,
@@ -153,6 +215,8 @@ struct SettingsV4 {
 struct SettingsV5 {
     schema_version: u32,
     primary_provider: Provider,
+    /// Read only to accept old files; v2 always migrates to Bite.
+    #[allow(dead_code)]
     selected_pet_id: String,
     bubble_enabled: bool,
     start_at_login: bool,
@@ -166,6 +230,8 @@ struct SettingsV5 {
 struct SettingsV3 {
     schema_version: u32,
     primary_provider: Provider,
+    /// Read only to accept old files; v2 always migrates to Bite.
+    #[allow(dead_code)]
     selected_pet_id: String,
     bubble_enabled: bool,
     start_at_login: bool,
@@ -225,27 +291,33 @@ impl SettingsRepository {
         };
         if let Ok(settings) = serde_json::from_slice::<Settings>(&bytes) {
             if validate(&settings).is_ok() {
-                // `idle` is an animation key an early build wrote as a package
-                // id; `cat` was renamed to `tabby`. Either value points at a
-                // package that no longer exists, so repair it in place rather
-                // than letting get_pet_package fail.
-                let repaired = match settings.selected_pet_id.as_str() {
-                    "idle" => Some(match settings.selected_providers[0] {
-                        Provider::Codex => "corgi",
-                        _ => "tabby",
-                    }),
-                    "cat" => Some("tabby"),
-                    _ => None,
-                };
-                if let Some(pet_id) = repaired {
+                if RETIRED_PET_IDS.contains(&settings.selected_pet_id.as_str()) {
                     let migrated = Settings {
-                        selected_pet_id: pet_id.into(),
+                        selected_pet_id: DEFAULT_PET_ID.into(),
                         ..settings
                     };
                     write_json_atomically(&self.path, &migrated)?;
                     return Ok(migrated);
                 }
                 return Ok(settings);
+            }
+        }
+        if let Ok(previous) = serde_json::from_slice::<SettingsV7>(&bytes) {
+            if previous.schema_version == 7 {
+                let migrated = Settings {
+                    selected_providers: previous.selected_providers,
+                    bubble_enabled: previous.bubble_enabled,
+                    start_at_login: previous.start_at_login,
+                    notification_enabled: previous.notification_enabled,
+                    secondary_notification_enabled: previous.secondary_notification_enabled,
+                    antigravity_group: previous.antigravity_group,
+                    display_as: previous.display_as,
+                    logical_position: previous.logical_position,
+                    ..Settings::default()
+                };
+                validate(&migrated)?;
+                write_json_atomically(&self.path, &migrated)?;
+                return self.load_locked();
             }
         }
         if let Ok(previous) = serde_json::from_slice::<SettingsV6>(&bytes) {
@@ -260,7 +332,6 @@ impl SettingsRepository {
                 }
                 let migrated = Settings {
                     selected_providers,
-                    selected_pet_id: previous.selected_pet_id,
                     bubble_enabled: previous.bubble_enabled,
                     start_at_login: previous.start_at_login,
                     notification_enabled: previous.notification_enabled,
@@ -277,7 +348,6 @@ impl SettingsRepository {
             if previous.schema_version == 5 {
                 let migrated = Settings {
                     selected_providers: vec![previous.primary_provider],
-                    selected_pet_id: previous.selected_pet_id,
                     bubble_enabled: previous.bubble_enabled,
                     start_at_login: previous.start_at_login,
                     notification_enabled: previous.notification_enabled,
@@ -294,7 +364,6 @@ impl SettingsRepository {
             if previous.schema_version == 1 {
                 let migrated = Settings {
                     selected_providers: vec![previous.primary_provider],
-                    selected_pet_id: previous.selected_pet_id,
                     bubble_enabled: previous.bubble_enabled,
                     start_at_login: previous.start_at_login,
                     logical_position: previous.logical_position,
@@ -315,7 +384,6 @@ impl SettingsRepository {
             if previous.schema_version == 2 {
                 let migrated = Settings {
                     selected_providers: vec![previous.primary_provider],
-                    selected_pet_id: previous.selected_pet_id,
                     bubble_enabled: previous.bubble_enabled,
                     start_at_login: previous.start_at_login,
                     notification_enabled: previous.notification_enabled,
@@ -331,7 +399,6 @@ impl SettingsRepository {
             if previous.schema_version == 4 {
                 let migrated = Settings {
                     selected_providers: vec![previous.primary_provider],
-                    selected_pet_id: previous.selected_pet_id,
                     bubble_enabled: previous.bubble_enabled,
                     start_at_login: previous.start_at_login,
                     notification_enabled: previous.notification_enabled,
@@ -348,7 +415,6 @@ impl SettingsRepository {
             if previous.schema_version == 3 {
                 let migrated = Settings {
                     selected_providers: vec![previous.primary_provider],
-                    selected_pet_id: previous.selected_pet_id,
                     bubble_enabled: previous.bubble_enabled,
                     start_at_login: previous.start_at_login,
                     notification_enabled: previous.notification_enabled,
@@ -364,7 +430,6 @@ impl SettingsRepository {
         if let Ok(legacy) = serde_json::from_slice::<LegacySettings>(&bytes) {
             let migrated = Settings {
                 selected_providers: vec![legacy.primary_provider],
-                selected_pet_id: legacy.pet_id,
                 bubble_enabled: legacy.show_bubbles,
                 start_at_login: legacy.start_at_login,
                 logical_position: legacy.position,

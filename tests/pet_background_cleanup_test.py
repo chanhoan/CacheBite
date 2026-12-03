@@ -93,6 +93,8 @@ class PetBackgroundCleanupTest(unittest.TestCase):
             source
             for source in sorted(SOURCE_ROOT.rglob("*.png"))
             if source.relative_to(SOURCE_ROOT).parts[:2] != ("cat", "critical")
+            # Bite ships as a pre-cut sprite sheet, not keyed 512px frames.
+            and source.relative_to(SOURCE_ROOT).parts[0] != "bite"
         ]
 
         self.assertEqual(len(sources), 28)
@@ -114,22 +116,44 @@ class PetBackgroundCleanupTest(unittest.TestCase):
     def test_generated_runtime_frames_are_transparent_rgba(self) -> None:
         frames = sorted(RUNTIME_ROOT.glob("*/frames/*.png"))
 
-        self.assertEqual(len(frames), 32)
+        # v2 bundles Bite alone: 87 frames cut from its 384px sprite sheet.
+        self.assertEqual(len(frames), 87)
         for frame in frames:
             with self.subTest(frame=frame.relative_to(PROJECT_ROOT)):
                 with Image.open(frame) as image:
-                    self.assertEqual(image.size, (512, 512))
+                    self.assertEqual(image.size, (384, 384))
                     alpha = image.convert("RGBA").getchannel("A")
                     self.assertEqual(alpha.getextrema()[0], 0)
                     self.assertEqual(
                         [
                             alpha.getpixel((0, 0)),
-                            alpha.getpixel((511, 0)),
-                            alpha.getpixel((0, 511)),
-                            alpha.getpixel((511, 511)),
+                            alpha.getpixel((383, 0)),
+                            alpha.getpixel((0, 383)),
+                            alpha.getpixel((383, 383)),
                         ],
                         [0, 0, 0, 0],
                     )
+
+    def test_bite_manifest_maps_every_clip_and_state(self) -> None:
+        import json
+
+        manifest = json.loads(
+            (RUNTIME_ROOT / "bite" / "manifest.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            sorted(manifest["animations"]),
+            sorted(
+                [
+                    "idle", "walk_left", "walk_right", "sit", "sleep", "click",
+                    "drag", "warn", "critical", "happy", "nibble",
+                ]
+            ),
+        )
+        for clip in manifest["animations"].values():
+            self.assertEqual(clip["frameDurationMs"], 83)
+            for path in clip["frames"]:
+                self.assertTrue((RUNTIME_ROOT / "bite" / path).is_file(), path)
+        self.assertEqual(manifest["states"]["dragging"], "drag")
 
 
 if __name__ == "__main__":

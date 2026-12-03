@@ -130,7 +130,7 @@ CacheBite를 v2로 리워크한다. ① provider 모델을 Claude·Codex·Antigr
 | 2 | Antigravity 수집기 | `agy` 수집기, 그룹 목록, 15분 actor 등록, fixture | complete | with 3, 4 | 1 | `.claude/PRPs/plans/completed/phase2-antigravity-collector.plan.md` (report: `.claude/PRPs/reports/phase2-antigravity-collector-report.md`) |
 | 3 | 호스트 리소스 수집기 | `sysinfo` 샘플러(2초/30초), 새 IPC 명령, fixture | complete | with 1, 2, 4 | - | `.claude/PRPs/plans/completed/phase3-host-resource-collector.plan.md` (report: `.claude/PRPs/reports/phase3-host-resource-collector-report.md`) |
 | 4 | 디자인 계획 | artifact Claude Design: 1/2/3개 오버레이·패널 레이아웃, 호스트 요약/상세, Settings 선택기, 펫의 비중과 기분 기준 확정 | complete | with 1, 2, 3 | - | `.claude/PRPs/plans/completed/phase4-v2-design-plan.plan.md` (report: `.claude/PRPs/reports/phase4-v2-design-plan-report.md`, artifact: https://claude.ai/artifact/FvHUSornvQ7TuJ9j3CqnsD) |
-| 5 | 디자인 구현 | 렌더러 교체: 개수별 레이아웃, 호스트 UI, Settings(선택, 순서, 그룹, 사용률/남은 비율) | pending | - | 1, 2, 3, 4 | - |
+| 5 | 디자인 구현 | 렌더러 교체: 개수별 레이아웃, 호스트 UI, Settings(선택, 순서, 그룹, 사용률/남은 비율) | complete | - | 1, 2, 3, 4 | `.claude/PRPs/plans/completed/phase5-v2-design-implementation.plan.md` (report: `.claude/PRPs/reports/phase5-v2-design-implementation-report.md`) |
 | 6 | 계약·문서·E2E 마무리 | CLAUDE.md 불변식, `docs/architecture.md`, `docs/ui-contract.md`, 렌더러/네이티브 E2E 1/2/3 변형 | pending | - | 5 | - |
 
 ### Phase Details
@@ -205,6 +205,10 @@ Phase 1, 3, 4는 서로 의존하지 않아 동시에 진행할 수 있다. 호�
 | 이동 범위 | 홈 존 안에서만(Minimal은 빛 범위) | 화면 자유 이동 | 제품 오너 지적: 무작위 이동이 사용자가 둔 위치를 깨뜨림 |
 | 팝업 위치 | Bite 위치 기준으로 화면 안쪽으로 열고 flip·clamp | 고정 방향 | 제품 오너 지적: 구석에 두면 화면 밖으로 나감 |
 | UI 색 | Apple 중립 + 시스템 컬러 | Bite 팔레트(자두색) | 제품 오너가 현재 색 유지를 선택 |
+| Compact 카드 자동 펼침 | 80% 교차와 90% 교차 때 각각 6초 | 80%만 / 90%만 | artifact 안의 충돌, 제품 오너 결정 (2026-12-03, Phase 5 계획) |
+| Windows 트레이 숫자 | 툴팁에 표시(macOS는 메뉴 막대 title) | 아이콘에 숫자 그리기 | Windows 트레이는 글자 표시 불가, 제품 오너 결정 |
+| Bite 클릭 규칙 | 더블클릭 = 팝오버 토글(모든 스타일), Minimal 클릭은 Bite 기준 배치 | Full 더블클릭 = 숨김, Minimal 클릭 = 트레이 기준 | artifact 안의 충돌, 제품 오너 결정 |
+| 기존 펫 | tabby/corgi/momo 은퇴, Bite만 | 선택기만 숨김 | 제품 오너 결정 |
 
 ---
 

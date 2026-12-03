@@ -34,8 +34,45 @@ export const withPrimary = (
     ? [provider, ...selection.filter((selected) => selected !== provider)]
     : [provider, ...selection.slice(1)];
 
+/**
+ * Moves the provider at `from` to `to`, keeping the rest in order. Out-of-range
+ * indexes leave the selection unchanged, so a stale drag target cannot empty it.
+ */
+export const moveProvider = (
+  selection: ProviderSelection,
+  from: number,
+  to: number,
+): ProviderSelection => {
+  if (
+    from === to ||
+    from < 0 ||
+    to < 0 ||
+    from >= selection.length ||
+    to >= selection.length
+  )
+    return selection;
+  const moved = selection[from];
+  if (moved === undefined) return selection;
+  const next = selection.filter((_, index) => index !== from);
+  next.splice(to, 0, moved);
+  return next as unknown as ProviderSelection;
+};
+
+/** Each provider's identity dot (artifact Island/Shelf/Popover/Settings). */
+export const PROVIDER_DOT: Readonly<Record<Provider, string>> = {
+  claude: '#d97757',
+  codex: '#5e5ce6',
+  antigravity: '#30b0c7',
+};
+
 /** Whether gauges read as the share used or the share left. */
 export type DisplayAs = 'used' | 'remaining';
+
+/** How much of CacheBite lives on the desktop (Settings → Desktop style). */
+export type DesktopStyle = 'minimal' | 'compact' | 'full';
+
+/** Light, dark, or follow the system (Settings → Appearance). */
+export type Appearance = 'auto' | 'light' | 'dark';
 
 export type FailureClass =
   | 'network'

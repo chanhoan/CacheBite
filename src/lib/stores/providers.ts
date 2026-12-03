@@ -60,6 +60,19 @@ export function createProvidersStore(
     refreshTimers.delete(provider);
     setRefreshing(provider, false);
   };
+  /** Shows a refresh as running until its state arrives or 30 s pass. */
+  const markRefreshing = (provider: Provider) => {
+    const pending = refreshTimers.get(provider);
+    if (pending !== undefined) clearTimeout(pending);
+    setRefreshing(provider, true);
+    refreshTimers.set(
+      provider,
+      setTimeout(() => {
+        refreshTimers.delete(provider);
+        setRefreshing(provider, false);
+      }, REFRESH_TIMEOUT_MS),
+    );
+  };
   return {
     subscribe,
     apply(
@@ -183,17 +196,13 @@ export function createProvidersStore(
       });
       return events;
     },
+    /**
+     * Marks a refresh another window started (the popover's button), without
+     * requesting one; the next state for that provider settles it.
+     */
+    markRefreshing,
     requestRefresh(provider: Provider) {
-      const pending = refreshTimers.get(provider);
-      if (pending !== undefined) clearTimeout(pending);
-      setRefreshing(provider, true);
-      refreshTimers.set(
-        provider,
-        setTimeout(() => {
-          refreshTimers.delete(provider);
-          setRefreshing(provider, false);
-        }, REFRESH_TIMEOUT_MS),
-      );
+      markRefreshing(provider);
       refresh(provider);
     },
   };
