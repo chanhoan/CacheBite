@@ -1,3 +1,8 @@
+import type {
+  HostMetricsWire,
+  HostReadingWire,
+} from '../../src/lib/api/gateway';
+
 const expectedMode = process.env.CACHEBITE_EXPECTED_COLLECTOR_MODE;
 // Selects which deterministic answer `update::FixtureFeed` serves. Only
 // meaningful in the fixture composition; the production smoke runs the real
@@ -218,6 +223,69 @@ describe(`CacheBite native ${expectedMode} composition smoke`, () => {
       throw new Error(`Panel history unavailable: ${panelHistory.reason}`);
     expect(Array.isArray(panelHistory.value.claude.samples)).toBe(true);
     expect(Array.isArray(panelHistory.value.codex.samples)).toBe(true);
+  });
+
+  it('reads live host metrics and limits volume details to the panel', async () => {
+    const getHostMetrics = async () => {
+      const result =
+        await invokeFromCurrentWindow<HostMetricsWire>('get_host_metrics');
+      if (result.status === 'rejected')
+        throw new Error(`get_host_metrics was rejected: ${result.reason}`);
+      return result.value;
+    };
+    const assertReading = (reading: HostReadingWire | null) => {
+      if (!reading) throw new Error('Host reading unavailable');
+      expect(Object.keys(reading).sort()).toEqual(['level', 'used_percent']);
+      expect(Number.isFinite(reading.used_percent)).toBe(true);
+      expect(reading.used_percent).toBeGreaterThanOrEqual(0);
+      expect(reading.used_percent).toBeLessThanOrEqual(100);
+      expect(['normal', 'warning', 'danger']).toContain(reading.level);
+    };
+    await browser.waitUntil(
+      async () => {
+        const { cpu, ram, disk } = await getHostMetrics();
+        return Boolean(cpu && ram && disk);
+      },
+      {
+        timeout: 10_000,
+        timeoutMsg: 'Host sampler did not report CPU, RAM, and disk',
+      },
+    );
+
+    const overlay = await getHostMetrics();
+    expect(Object.keys(overlay).sort()).toEqual([
+      'cpu',
+      'disk',
+      'ram',
+      'volumes',
+    ]);
+    assertReading(overlay.cpu);
+    assertReading(overlay.ram);
+    assertReading(overlay.disk);
+    expect(overlay.volumes).toBeNull();
+
+    await showPanelFromOverlayWindow();
+    const panel = await getHostMetrics();
+    expect(Object.keys(panel).sort()).toEqual(Object.keys(overlay).sort());
+    assertReading(panel.cpu);
+    assertReading(panel.ram);
+    assertReading(panel.disk);
+    if (!panel.volumes?.length)
+      throw new Error('Panel volume list unavailable');
+    for (const [
+      index,
+      { volume_number, total_bytes, available_bytes, ...reading },
+    ] of panel.volumes.entries()) {
+      expect(volume_number).toBe(index + 1);
+      expect(Number.isFinite(total_bytes)).toBe(true);
+      expect(total_bytes).toBeGreaterThan(0);
+      expect(available_bytes).toBeGreaterThanOrEqual(0);
+      expect(available_bytes).toBeLessThanOrEqual(total_bytes);
+      assertReading(reading);
+    }
+    expect(panel.disk?.used_percent).toBe(
+      Math.max(...panel.volumes.map((volume) => volume.used_percent)),
+    );
   });
 
   it('toggles the panel from the pet and returns to the state it started in', async () => {

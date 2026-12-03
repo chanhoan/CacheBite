@@ -128,7 +128,7 @@ CacheBite를 v2로 리워크한다. ① provider 모델을 Claude·Codex·Antigr
 |---|-------|-------------|--------|----------|---------|----------|
 | 1 | 도메인·settings 일반화 | `Provider::Antigravity`, settings v7 + v6 마이그레이션, 2-provider 가정 제거(Rust+TS 계약) | complete | with 3, 4 | - | `.claude/PRPs/plans/completed/phase1-domain-settings-generalization.plan.md` (report: `.claude/PRPs/reports/phase1-domain-settings-generalization-report.md`) |
 | 2 | Antigravity 수집기 | `agy` 수집기, 그룹 목록, 15분 actor 등록, fixture | pending | with 3, 4 | 1 | - |
-| 3 | 호스트 리소스 수집기 | `sysinfo` 샘플러(2초/30초), 새 IPC 명령, fixture | in-progress | with 1, 2, 4 | - | `.claude/PRPs/plans/phase3-host-resource-collector.plan.md` |
+| 3 | 호스트 리소스 수집기 | `sysinfo` 샘플러(2초/30초), 새 IPC 명령, fixture | complete | with 1, 2, 4 | - | `.claude/PRPs/plans/completed/phase3-host-resource-collector.plan.md` (report: `.claude/PRPs/reports/phase3-host-resource-collector-report.md`) |
 | 4 | 디자인 계획 | artifact Claude Design: 1/2/3개 오버레이·패널 레이아웃, 호스트 요약/상세, Settings 선택기, 펫의 비중과 기분 기준 확정 | pending | with 1, 2, 3 | - | - |
 | 5 | 디자인 구현 | 렌더러 교체: 개수별 레이아웃, 호스트 UI, Settings(선택, 순서, 그룹, 사용률/남은 비율) | pending | - | 1, 2, 3, 4 | - |
 | 6 | 계약·문서·E2E 마무리 | CLAUDE.md 불변식, `docs/architecture.md`, `docs/ui-contract.md`, 렌더러/네이티브 E2E 1/2/3 변형 | pending | - | 5 | - |

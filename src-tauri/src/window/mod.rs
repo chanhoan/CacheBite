@@ -63,6 +63,7 @@ pub enum WindowCommand {
 pub enum NativeCommand {
     GetCollectorMode,
     GetProviderStates,
+    GetHostMetrics,
     GetSettings,
     GetHistory,
     GetPetPackage,
@@ -87,6 +88,7 @@ pub fn command_allowed(window_label: &str, command: NativeCommand) -> bool {
             command,
             NativeCommand::GetCollectorMode
                 | NativeCommand::GetProviderStates
+                | NativeCommand::GetHostMetrics
                 | NativeCommand::GetSettings
                 | NativeCommand::GetPetPackage
                 | NativeCommand::GetPlatformCapabilities
@@ -98,6 +100,7 @@ pub fn command_allowed(window_label: &str, command: NativeCommand) -> bool {
             command,
             NativeCommand::GetCollectorMode
                 | NativeCommand::GetProviderStates
+                | NativeCommand::GetHostMetrics
                 | NativeCommand::GetSettings
                 | NativeCommand::GetHistory
                 | NativeCommand::GetPetPackage

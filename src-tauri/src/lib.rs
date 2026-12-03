@@ -1,5 +1,6 @@
 pub mod collectors;
 pub mod domain;
+mod host;
 pub mod refresh;
 pub mod store;
 pub mod update;
@@ -15,6 +16,7 @@ fn apply_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<t
     builder.invoke_handler(tauri::generate_handler![
         refresh::ipc::get_collector_mode,
         refresh::ipc::get_provider_states,
+        host::get_host_metrics,
         refresh::ipc::get_window_states,
         refresh::ipc::get_settings,
         refresh::ipc::get_history,
@@ -41,6 +43,7 @@ fn apply_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<t
     builder.invoke_handler(tauri::generate_handler![
         refresh::ipc::get_collector_mode,
         refresh::ipc::get_provider_states,
+        host::get_host_metrics,
         refresh::ipc::get_settings,
         refresh::ipc::get_history,
         refresh::ipc::get_pet_package,
@@ -205,6 +208,7 @@ pub fn run() {
             app.manage(store::PetPackageRepository::new(app.path().app_data_dir()?));
             app.manage(service);
             app.manage(collector_mode);
+            app.manage(host::HostMetricsService::spawn());
             // The updater reads its own version from the bundle, which CI
             // derives from the git tag. A committed `0.1.0` would compare as
             // *newer* than every `0.1.0-beta.N` release and silently offer

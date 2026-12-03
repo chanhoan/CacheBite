@@ -75,7 +75,7 @@ describe('typed Tauri gateway', () => {
     mockIPC((command, args) => invoked(command, args));
 
     expect(await tauriGateway.getHostMetrics()).toEqual(snapshot);
-    expect(invoked).toHaveBeenCalledExactlyOnceWith('get_host_metrics', undefined);
+    expect(invoked).toHaveBeenCalledExactlyOnceWith('get_host_metrics', {});
   });
 
   it('returns fixture volume details only from the panel', async () => {

@@ -55,6 +55,26 @@ export const rendererFixtureGateway: AppGateway = {
     codex: 'fixture',
     antigravity: 'fixture',
   }),
+  getHostMetrics: async () => {
+    const disk = { used_percent: 93.75, level: 'danger' } as const;
+    const isPanel =
+      new URLSearchParams(window.location.search).get('window') === 'panel';
+    return {
+      cpu: { used_percent: 24, level: 'normal' },
+      ram: { used_percent: 77, level: 'warning' },
+      disk,
+      volumes: isPanel
+        ? [
+            {
+              ...disk,
+              volume_number: 1,
+              total_bytes: 512 * 2 ** 30,
+              available_bytes: 32 * 2 ** 30,
+            },
+          ]
+        : null,
+    };
+  },
   getProviderStates: async () => ({
     claude: provider('claude'),
     // Opened only by `?panel=single`. The default keeps both providers

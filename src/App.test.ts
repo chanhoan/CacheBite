@@ -103,6 +103,12 @@ const fixture = () => {
   ) => void = () => undefined;
   let updateListener: (state: UpdateStateWire) => void = () => undefined;
   const gateway: AppGateway = {
+    getHostMetrics: vi.fn(async () => ({
+      cpu: null,
+      ram: null,
+      disk: null,
+      volumes: null,
+    })),
     getCollectorMode: vi.fn().mockResolvedValue({
       claude: 'fixture',
       codex: 'fixture',

@@ -115,8 +115,29 @@ export interface UpdateStateWire {
   readonly currentVersion: string;
   readonly status: UpdateStatusWire;
 }
+
+export interface HostReadingWire {
+  readonly used_percent: number;
+  readonly level: 'normal' | 'warning' | 'danger';
+}
+
+export interface HostVolumeWire extends HostReadingWire {
+  readonly volume_number: number;
+  readonly total_bytes: number;
+  readonly available_bytes: number;
+}
+
+export interface HostMetricsWire {
+  readonly cpu: HostReadingWire | null;
+  readonly ram: HostReadingWire | null;
+  readonly disk: HostReadingWire | null;
+  /** Volume details are only available in the panel window. */
+  readonly volumes: readonly HostVolumeWire[] | null;
+}
+
 export interface AppGateway {
   getCollectorMode(): Promise<CollectorModeDiagnostic>;
+  getHostMetrics(): Promise<HostMetricsWire>;
   getProviderStates(): Promise<{
     claude: ProviderBackendStateWire;
     codex: ProviderBackendStateWire;
@@ -235,6 +256,7 @@ const historySamples = (samples: HistorySampleWire[]): HistorySampleModel[] =>
 
 export const tauriGateway: AppGateway = {
   getCollectorMode: () => invokeNative('get_collector_mode'),
+  getHostMetrics: () => invokeNative('get_host_metrics'),
   getProviderStates: () => invokeNative('get_provider_states'),
   async listenProviderStates(next) {
     return listen<ProviderBackendStateWire>('provider-state', (event) =>
