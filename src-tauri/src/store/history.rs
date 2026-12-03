@@ -44,6 +44,9 @@ pub struct HistoryStore {
     pub schema_version: u32,
     pub claude: HistoryProvider,
     pub codex: HistoryProvider,
+    /// Added without a schema bump: files written before it simply lack the key.
+    #[serde(default)]
+    pub antigravity: HistoryProvider,
 }
 
 impl Default for HistoryStore {
@@ -52,6 +55,7 @@ impl Default for HistoryStore {
             schema_version: HISTORY_SCHEMA_VERSION,
             claude: HistoryProvider::default(),
             codex: HistoryProvider::default(),
+            antigravity: HistoryProvider::default(),
         }
     }
 }
@@ -135,6 +139,7 @@ impl HistoryRepository {
             let provider = match snapshot.provider {
                 Provider::Claude => &mut store.claude,
                 Provider::Codex => &mut store.codex,
+                Provider::Antigravity => &mut store.antigravity,
             };
             if provider
                 .samples
@@ -166,6 +171,7 @@ impl HistoryRepository {
         if appended > 0 {
             prune(&mut store.claude, now);
             prune(&mut store.codex, now);
+            prune(&mut store.antigravity, now);
             write_json_atomically(&self.path, &store)?;
         }
         Ok(appended)
@@ -184,6 +190,7 @@ impl HistoryRepository {
                 let before = store.clone();
                 prune(&mut store.claude, now);
                 prune(&mut store.codex, now);
+                prune(&mut store.antigravity, now);
                 if validate(&store).is_ok() {
                     if store != before {
                         write_json_atomically(&self.path, &store)?;
@@ -197,6 +204,7 @@ impl HistoryRepository {
                 schema_version: HISTORY_SCHEMA_VERSION,
                 claude: migrate(legacy.claude),
                 codex: migrate(legacy.codex),
+                antigravity: HistoryProvider::default(),
             };
             prune(&mut store.claude, now);
             prune(&mut store.codex, now);
@@ -269,7 +277,7 @@ fn prune(provider: &mut HistoryProvider, now: OffsetDateTime) {
 }
 
 fn validate(store: &HistoryStore) -> io::Result<()> {
-    for provider in [&store.claude, &store.codex] {
+    for provider in [&store.claude, &store.codex, &store.antigravity] {
         if provider.samples.len() > MAX_SAMPLES_PER_PROVIDER
             || provider
                 .samples

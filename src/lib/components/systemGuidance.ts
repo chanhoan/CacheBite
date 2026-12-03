@@ -4,10 +4,13 @@ import type { SystemState } from '../state/engine';
 const CLI_NAME: Record<Provider, string> = {
   claude: 'Claude',
   codex: 'Codex',
+  antigravity: 'Antigravity',
 };
 const SIGN_IN_COMMAND: Record<Provider, string> = {
   claude: 'claude login',
   codex: 'codex login',
+  // Placeholder until the Antigravity collector lands and confirms the command.
+  antigravity: 'agy',
 };
 
 /**

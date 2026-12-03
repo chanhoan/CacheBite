@@ -42,6 +42,17 @@ const active = (
   reset_pending: false,
 });
 
+// Antigravity has no collector yet: native always reports its CLI missing.
+const missingAntigravity: ProviderBackendStateWire = {
+  provider: 'antigravity',
+  revision: 1,
+  snapshot: null,
+  failure_class: null,
+  unavailable_reason: 'not_installed',
+  expired: false,
+  reset_pending: false,
+};
+
 // jsdom has no `PointerEvent`, so gestures are driven with plain events that
 // carry the fields the overlay reads. `buttons` defaults to a held primary
 // button: a real pointer event always carries a number, and leaving it
@@ -95,24 +106,27 @@ const fixture = () => {
     getCollectorMode: vi.fn().mockResolvedValue({
       claude: 'fixture',
       codex: 'fixture',
+      antigravity: 'fixture',
     }),
     getProviderStates: vi.fn(async () => ({
       claude: active('claude'),
       codex: active('codex'),
+      antigravity: missingAntigravity,
     })),
     listenProviderStates: vi.fn(async (next) => {
       listener = next;
       return () => undefined;
     }),
     getSettings: vi.fn(async () => ({
-      schemaVersion: 6,
-      primaryProvider: 'claude' as const,
+      schemaVersion: 7,
+      selectedProviders: ['claude'] as const,
       selectedPetId: 'tabby',
       bubblesEnabled: true,
       startAtLogin: false,
       notificationsEnabled: false,
       secondaryNotificationsEnabled: false,
-      ringMode: 'single' as const,
+      antigravityGroup: null,
+      displayAs: 'used' as const,
       logicalPosition: { x: 0, y: 0 },
     })),
     listenSettings: vi.fn(async (next) => {
@@ -150,6 +164,7 @@ const fixture = () => {
         },
       ],
       codex: [],
+      antigravity: [],
     })),
     refreshProvider: vi.fn(async () => undefined),
     startDragging: vi.fn(async () => undefined),
@@ -223,7 +238,7 @@ describe('application composition root', () => {
     const { gateway } = fixture();
     vi.mocked(gateway.getSettings).mockResolvedValue({
       ...(await gateway.getSettings()),
-      primaryProvider: 'codex',
+      selectedProviders: ['codex'],
       selectedPetId: 'tabby',
     });
 
@@ -255,7 +270,7 @@ describe('application composition root', () => {
 
     emitSettings({
       ...(await gateway.getSettings()),
-      primaryProvider: 'codex',
+      selectedProviders: ['codex'],
       selectedPetId: 'corgi',
     });
 
@@ -269,6 +284,7 @@ describe('application composition root', () => {
       .mockResolvedValueOnce({
         claude: active('claude'),
         codex: active('codex'),
+        antigravity: missingAntigravity,
       });
 
     render(App, { props: { gateway, notificationAdapter: notifications } });
@@ -321,7 +337,11 @@ describe('application composition root', () => {
       .mockResolvedValueOnce(() => undefined);
     vi.mocked(gateway.getProviderStates).mockImplementation(async () => {
       order.push('startup');
-      return { claude: active('claude'), codex: active('codex') };
+      return {
+        claude: active('claude'),
+        codex: active('codex'),
+        antigravity: missingAntigravity,
+      };
     });
 
     render(App, { props: { gateway, notificationAdapter: notifications } });
@@ -404,6 +424,7 @@ describe('application composition root', () => {
     vi.mocked(gateway.getProviderStates).mockResolvedValue({
       claude: { ...retained, reset_pending: true },
       codex: active('codex'),
+      antigravity: missingAntigravity,
     });
 
     render(App, { props: { gateway, notificationAdapter: notifications } });
@@ -628,8 +649,9 @@ describe('application composition root', () => {
       expect(gateway.updateSettings).toHaveBeenCalledWith(
         // The pet is the user's choice — switching the primary provider
         // changes the data source, never the pet on screen.
+        // One ring stays one ring: the unselected provider takes the slot.
         expect.objectContaining({
-          primaryProvider: 'codex',
+          selectedProviders: ['codex'],
           selectedPetId: 'tabby',
         }),
       ),
@@ -661,7 +683,7 @@ describe('application composition root', () => {
       expect(gateway.updateSettings).toHaveBeenCalledWith(
         expect.objectContaining({
           selectedPetId: 'corgi',
-          primaryProvider: 'claude',
+          selectedProviders: ['claude'],
         }),
       ),
     );
@@ -1218,7 +1240,7 @@ describe('ring mode wiring', () => {
   ) => {
     vi.mocked(gateway.getSettings).mockResolvedValue({
       ...(await gateway.getSettings()),
-      ringMode: 'double',
+      selectedProviders: ['claude', 'codex'],
       ...overrides,
     });
   };
@@ -1261,7 +1283,7 @@ describe('ring mode wiring', () => {
 
   it('keeps the walker on the primary and follows a primary change', async () => {
     const { gateway, emit } = fixture();
-    await doubleRing(gateway, { primaryProvider: 'codex' });
+    await doubleRing(gateway, { selectedProviders: ['codex', 'claude'] });
     render(App, { props: { gateway, notificationAdapter: notifications } });
     await screen.findByLabelText('CacheBite pet status');
 

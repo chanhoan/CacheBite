@@ -9,24 +9,25 @@ describe('settings and interaction stores', () => {
     const initial = get(store);
     expect(initial.notificationsEnabled).toBe(false);
     expect(initial.secondaryNotificationsEnabled).toBe(false);
-    // Must match the Rust default (`RingMode::Single`): a mismatch would show
+    // Must match the Rust default (`store/settings.rs`): a mismatch would show
     // the wrong overlay for the split second before getSettings() resolves.
-    expect(initial.ringMode).toBe('single');
-    store.setPrimary('codex');
+    expect(initial.selectedProviders).toEqual(['claude']);
+    expect(initial.displayAs).toBe('used');
     store.setBubbles(false);
     store.setStartAtLogin(true);
     store.setNotifications(true);
     store.setSecondaryNotifications(true);
     expect(get(store)).toEqual({
-      primaryProvider: 'codex',
+      selectedProviders: ['claude'],
       selectedPetId: 'tabby',
       bubblesEnabled: false,
       startAtLogin: true,
       notificationsEnabled: true,
       secondaryNotificationsEnabled: true,
-      // No setter touches it: the ring mode rides through `replace`, so the
-      // other setters must leave it alone.
-      ringMode: 'single',
+      // No setter touches these: they ride through `replace`, so the other
+      // setters must leave them alone.
+      antigravityGroup: null,
+      displayAs: 'used',
     });
     expect(get(store)).not.toBe(initial);
     store.replace(initial);

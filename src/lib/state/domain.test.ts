@@ -9,7 +9,8 @@ import {
   SNAPSHOT_TTL_MS,
 } from './engine';
 import {
-  secondaryProvider,
+  PROVIDER_NAME,
+  withPrimary,
   type ProviderUiSnapshot,
 } from '../contracts/domain';
 import { fromProviderUiSnapshotWire } from '../api/providerSnapshot';
@@ -392,14 +393,39 @@ describe('domain presentation rules', () => {
   });
 });
 
-describe('secondaryProvider', () => {
-  it('picks whichever provider the primary is not', () => {
-    expect(secondaryProvider('claude')).toBe('codex');
-    expect(secondaryProvider('codex')).toBe('claude');
+describe('withPrimary', () => {
+  it('swaps an already-selected provider to the front', () => {
+    expect(withPrimary(['claude', 'codex'], 'codex')).toEqual([
+      'codex',
+      'claude',
+    ]);
+    expect(
+      withPrimary(['claude', 'codex', 'antigravity'], 'antigravity'),
+    ).toEqual(['antigravity', 'claude', 'codex']);
   });
 
-  it('is an involution, so the pair can never collapse onto one provider', () => {
-    expect(secondaryProvider(secondaryProvider('claude'))).toBe('claude');
-    expect(secondaryProvider(secondaryProvider('codex'))).toBe('codex');
+  it('replaces the first slot with an unselected provider, keeping the count', () => {
+    expect(withPrimary(['claude'], 'codex')).toEqual(['codex']);
+    expect(withPrimary(['claude', 'codex'], 'antigravity')).toEqual([
+      'antigravity',
+      'codex',
+    ]);
+  });
+
+  it('leaves a selection whose first is already the provider unchanged', () => {
+    expect(withPrimary(['codex', 'claude'], 'codex')).toEqual([
+      'codex',
+      'claude',
+    ]);
+  });
+});
+
+describe('PROVIDER_NAME', () => {
+  it('names all three providers', () => {
+    expect(PROVIDER_NAME).toEqual({
+      claude: 'Claude',
+      codex: 'Codex',
+      antigravity: 'Antigravity',
+    });
   });
 });

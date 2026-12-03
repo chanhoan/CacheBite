@@ -17,6 +17,7 @@ pub fn is_valid_pet_id(id: &str) -> bool {
 pub enum Provider {
     Claude,
     Codex,
+    Antigravity,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

@@ -3,13 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import SettingsPanel from './SettingsPanel.svelte';
 
 const settings = {
-  primaryProvider: 'claude',
+  selectedProviders: ['claude'],
   selectedPetId: 'tabby',
   bubblesEnabled: true,
   startAtLogin: false,
   notificationsEnabled: false,
   secondaryNotificationsEnabled: false,
-  ringMode: 'single',
+  antigravityGroup: null,
+  displayAs: 'used',
 } as const;
 
 describe('SettingsPanel', () => {
@@ -47,13 +48,13 @@ describe('SettingsPanel', () => {
     );
 
     expect(onChange).toHaveBeenCalledWith(
-      expect.objectContaining({ primaryProvider: 'codex' }),
+      expect.objectContaining({ selectedProviders: ['codex'] }),
     );
     // The pet is picked on its own; the primary provider rides along unchanged.
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({
         selectedPetId: 'corgi',
-        primaryProvider: 'claude',
+        selectedProviders: ['claude'],
       }),
     );
     expect(onChange).toHaveBeenCalledWith(
@@ -68,21 +69,44 @@ describe('SettingsPanel', () => {
     expect(onThemeChange).toHaveBeenCalledWith('dark');
   });
 
-  it('emits the ring mode without disturbing the primary provider', async () => {
+  it('adds a second ring without disturbing the primary provider', async () => {
     const onChange = vi.fn();
     render(SettingsPanel, { props: { settings, onChange } });
+    const second = screen.getByLabelText('Second ring') as HTMLSelectElement;
 
-    await fireEvent.change(screen.getByLabelText('Ring'), {
-      target: { value: 'double' },
+    // The primary is never offered as its own satellite.
+    expect([...second.options].map((option) => option.value)).toEqual([
+      'none',
+      'codex',
+    ]);
+    await fireEvent.change(second, { target: { value: 'codex' } });
+
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ selectedProviders: ['claude', 'codex'] }),
+    );
+  });
+
+  it('removes the second ring and swaps order when the primary changes', async () => {
+    const onChange = vi.fn();
+    render(SettingsPanel, {
+      props: {
+        settings: { ...settings, selectedProviders: ['claude', 'codex'] },
+        onChange,
+      },
     });
 
-    // Ring count and provider choice are orthogonal: picking Double must not
-    // rewrite which provider drives the big ring.
-    expect(onChange).toHaveBeenCalledWith(
-      expect.objectContaining({
-        ringMode: 'double',
-        primaryProvider: 'claude',
-      }),
+    await fireEvent.change(screen.getByLabelText('Second ring'), {
+      target: { value: 'none' },
+    });
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ selectedProviders: ['claude'] }),
+    );
+
+    await fireEvent.change(screen.getByLabelText('Primary provider'), {
+      target: { value: 'codex' },
+    });
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ selectedProviders: ['codex', 'claude'] }),
     );
   });
 
@@ -90,7 +114,7 @@ describe('SettingsPanel', () => {
     render(SettingsPanel, { props: { settings, theme: 'dark' } });
 
     // Merging the two would make "dark + double" unrepresentable.
-    expect(screen.getByLabelText('Ring')).toBeTruthy();
+    expect(screen.getByLabelText('Second ring')).toBeTruthy();
     expect(screen.getByLabelText('Appearance')).toBeTruthy();
   });
 

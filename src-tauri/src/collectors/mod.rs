@@ -81,5 +81,17 @@ impl Collector for UnavailableFixtureCollector {
     }
 }
 
+/// Stands in for a provider whose CLI could not be found (or is not wired yet).
+pub struct MissingCliCollector(pub Provider);
+
+impl Collector for MissingCliCollector {
+    fn provider(&self) -> Provider {
+        self.0
+    }
+    fn collect(&self) -> Pin<Box<dyn Future<Output = CollectionOutcome> + Send + '_>> {
+        Box::pin(async { CollectionOutcome::CliMissing })
+    }
+}
+
 #[cfg(test)]
 mod tests;

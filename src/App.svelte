@@ -52,7 +52,7 @@
     OrbitDirection,
     PetOverlayViewModel,
   } from './lib/components/models';
-  import { PROVIDER_NAME, secondaryProvider } from './lib/contracts/domain';
+  import { PROVIDER_NAME, withPrimary } from './lib/contracts/domain';
   import {
     OVERLAY_BOUNDS_FACTOR,
     orbitDirection,
@@ -85,9 +85,13 @@
   const interactionStore = createInteractionStore();
   let startupState = $state<'loading' | 'error' | 'ready'>('loading');
   let collectorMode = $state<CollectorModeDiagnostic | null>(null);
+  // The first selection drives the big ring, the pet mood and notifications.
+  // A function rather than `$derived`: `consume` reads it from event callbacks.
+  const primaryProvider = () => appSettings.selectedProviders[0];
   let appSettings = $state<AppSettings>({
-    schemaVersion: 6,
-    primaryProvider: 'claude',
+    schemaVersion: 7,
+    // Must match the Rust default (`store/settings.rs`).
+    selectedProviders: ['claude'],
     // Must match the Rust default (`store/settings.rs`). 'idle' is an animation
     // key, not a package id, so a getSettings() failure used to guarantee a
     // failed pet load.
@@ -96,8 +100,8 @@
     startAtLogin: false,
     notificationsEnabled: false,
     secondaryNotificationsEnabled: false,
-    // Must match the Rust default (`RingMode::Single`).
-    ringMode: 'single',
+    antigravityGroup: null,
+    displayAs: 'used',
     logicalPosition: { x: 0, y: 0 },
   });
   let showSettings = $state(false);
@@ -245,7 +249,7 @@
     const events = statusUpdate(wire);
     for (const event of events) {
       interactionStore.handleBubble(event, {
-        primary: appSettings.primaryProvider,
+        primary: primaryProvider(),
         enabled: appSettings.bubblesEnabled,
         dragging: get(interactionStore).dragging,
         fullscreen: get(interactionStore).fullscreen,
@@ -255,7 +259,7 @@
         handleNotificationEvent(
           current,
           event,
-          appSettings.primaryProvider,
+          primaryProvider(),
           notificationAdapter,
           appSettings.secondaryNotificationsEnabled,
         ),
@@ -429,6 +433,7 @@
       updateState = loadedUpdateState;
       consume(states.claude);
       consume(states.codex);
+      consume(states.antigravity);
       startupState = 'ready';
       trace('startup:ready');
       void registerListeners(attempt);
@@ -527,8 +532,9 @@
   const panelProviders = $derived({
     claude: toProviderPresentation($providersStore.claude, nowMs),
     codex: toProviderPresentation($providersStore.codex, nowMs),
+    antigravity: toProviderPresentation($providersStore.antigravity, nowMs),
   });
-  const primaryState = $derived($providersStore[appSettings.primaryProvider]);
+  const primaryState = $derived($providersStore[primaryProvider()]);
   const primaryPresentation = $derived(
     toProviderPresentation(primaryState, nowMs),
   );
@@ -551,11 +557,7 @@
   // The satellite is a display preference only: it never touches collection,
   // notification routing, or the pet mood, and the big ring stays bound to the
   // primary whatever the connection state is.
-  const satelliteProvider = $derived(
-    appSettings.ringMode === 'double'
-      ? secondaryProvider(appSettings.primaryProvider)
-      : null,
-  );
+  const satelliteProvider = $derived(appSettings.selectedProviders[1] ?? null);
   // Picked once per overlay instance. A `$derived` would reroll on every
   // recompute and make the mark stutter between directions. The panel never
   // renders a walker, so it never spends the roll; the mapping itself is a pure
@@ -629,8 +631,8 @@
               }
             : null,
           orbit: {
-            provider: appSettings.primaryProvider,
-            providerName: PROVIDER_NAME[appSettings.primaryProvider],
+            provider: primaryProvider(),
+            providerName: PROVIDER_NAME[primaryProvider()],
             direction: walkDirection,
           },
         }
@@ -777,7 +779,7 @@
       <UsagePanel
         updateAvailable={availableUpdateVersion !== null}
         providers={panelProviders}
-        primary={$settingsStore.primaryProvider}
+        primary={$settingsStore.selectedProviders[0]}
         refreshing={$providersStore.refreshing}
         {nowMs}
         onClose={() => void gateway.hidePanel()}
@@ -785,7 +787,13 @@
         onSettings={() => (showSettings = true)}
         onRefresh={(provider) => providersStore.requestRefresh(provider)}
         onPrimary={(provider) =>
-          void changeSettings({ ...$settingsStore, primaryProvider: provider })}
+          void changeSettings({
+            ...$settingsStore,
+            selectedProviders: withPrimary(
+              $settingsStore.selectedProviders,
+              provider,
+            ),
+          })}
       />
     {/if}
     {#if settingsSaveFailed}<p role="status">

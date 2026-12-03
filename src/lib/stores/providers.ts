@@ -18,6 +18,7 @@ const REFRESH_TIMEOUT_MS = 30_000;
 export interface ProvidersStoreState {
   readonly claude: ProviderState;
   readonly codex: ProviderState;
+  readonly antigravity: ProviderState;
   readonly refreshing: Readonly<Record<Provider, boolean>>;
 }
 
@@ -27,7 +28,12 @@ export function createProvidersStore(
   const initial: ProvidersStoreState = {
     claude: createProviderState('claude'),
     codex: createProviderState('codex'),
-    refreshing: Object.freeze({ claude: false, codex: false }),
+    antigravity: createProviderState('antigravity'),
+    refreshing: Object.freeze({
+      claude: false,
+      codex: false,
+      antigravity: false,
+    }),
   };
   const { subscribe, update } = writable(initial);
   const refreshTimers = new Map<Provider, ReturnType<typeof setTimeout>>();

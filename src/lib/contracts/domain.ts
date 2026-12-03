@@ -1,12 +1,4 @@
-export type Provider = 'claude' | 'codex';
-
-/**
- * The provider bound to the overlay's small ring. The user never assigns it by
- * hand: the big ring is always the primary, so the satellite is whatever is
- * left over.
- */
-export const secondaryProvider = (primary: Provider): Provider =>
-  primary === 'claude' ? 'codex' : 'claude';
+export type Provider = 'claude' | 'codex' | 'antigravity';
 
 /**
  * Human-readable provider names, for accessible labels and panel copy.
@@ -19,14 +11,31 @@ export const secondaryProvider = (primary: Provider): Provider =>
 export const PROVIDER_NAME: Readonly<Record<Provider, string>> = {
   claude: 'Claude',
   codex: 'Codex',
+  antigravity: 'Antigravity',
 };
 
 /**
- * How many rings the overlay draws. `double` adds a satellite ring for the
- * secondary provider; the big ring stays bound to the primary either way.
- * Purely a display preference — it never reaches collection or notifications.
+ * One to three providers in display order, without duplicates (native
+ * `store/settings.rs` validates it). Typed non-empty so the first selection —
+ * the one that drives the big ring — always exists.
  */
-export type RingMode = 'single' | 'double';
+export type ProviderSelection = readonly [Provider, ...Provider[]];
+
+/**
+ * Makes `provider` the first selection without changing how many rings show:
+ * an already-selected provider swaps to the front, an unselected one takes the
+ * first slot's place.
+ */
+export const withPrimary = (
+  selection: ProviderSelection,
+  provider: Provider,
+): ProviderSelection =>
+  selection.includes(provider)
+    ? [provider, ...selection.filter((selected) => selected !== provider)]
+    : [provider, ...selection.slice(1)];
+
+/** Whether gauges read as the share used or the share left. */
+export type DisplayAs = 'used' | 'remaining';
 
 export type FailureClass =
   | 'network'

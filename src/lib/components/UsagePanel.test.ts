@@ -6,7 +6,7 @@ import type { PanelProviderModel } from './panelModels';
 import type { SystemState } from '../state/engine';
 
 const NOW = Date.parse('2026-07-16T12:02:00Z');
-const IDLE = { claude: false, codex: false } as const;
+const IDLE = { claude: false, codex: false, antigravity: false } as const;
 
 const provider = (
   system: SystemState,
@@ -182,7 +182,7 @@ describe('UsagePanel', () => {
       props: {
         providers: bothProviders('active'),
         primary: 'claude',
-        refreshing: { claude: false, codex: true },
+        refreshing: { claude: false, codex: true, antigravity: false },
         nowMs: NOW,
       },
     });

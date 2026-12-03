@@ -10,8 +10,8 @@ export interface RingWindowModel {
 export type BadgeState = Exclude<SystemState, 'active'>;
 
 /**
- * The overlay's small ring. Populated only when `ringMode` is `double`; its
- * provider is always the one the primary setting does *not* point at.
+ * The overlay's small ring. Populated only when a second provider is
+ * selected; its provider is always that second selection.
  */
 export interface SatelliteRingModel {
   readonly provider: Provider;

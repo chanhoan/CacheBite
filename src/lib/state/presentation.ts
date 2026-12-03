@@ -4,13 +4,14 @@ import { derivePetUiState, type ProviderState } from './engine';
 
 export type SettingsStoreState = Pick<
   AppSettings,
-  | 'primaryProvider'
+  | 'selectedProviders'
   | 'selectedPetId'
   | 'bubblesEnabled'
   | 'startAtLogin'
   | 'notificationsEnabled'
   | 'secondaryNotificationsEnabled'
-  | 'ringMode'
+  | 'antigravityGroup'
+  | 'displayAs'
 >;
 
 /**
@@ -27,13 +28,14 @@ export function toSettingsStoreState(
   settings: AppSettings,
 ): SettingsStoreState {
   return {
-    primaryProvider: settings.primaryProvider,
+    selectedProviders: settings.selectedProviders,
     selectedPetId: settings.selectedPetId,
     bubblesEnabled: settings.bubblesEnabled,
     startAtLogin: settings.startAtLogin,
     notificationsEnabled: settings.notificationsEnabled,
     secondaryNotificationsEnabled: settings.secondaryNotificationsEnabled,
-    ringMode: settings.ringMode,
+    antigravityGroup: settings.antigravityGroup,
+    displayAs: settings.displayAs,
   };
 }
 

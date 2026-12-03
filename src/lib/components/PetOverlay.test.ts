@@ -254,7 +254,7 @@ describe('PetOverlay', () => {
     it('names the satellite by its provider while the big ring stays generic', () => {
       render(PetOverlay, { props: { model: model(satellite()) } });
 
-      // The big ring is whatever `primaryProvider` points at and the panel
+      // The big ring is the first selected provider and the panel
       // already names it; only the odd one out needs disambiguating.
       expect(
         screen.getByRole('img', {

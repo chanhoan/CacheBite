@@ -55,6 +55,9 @@ pub struct SnapshotStore {
     pub schema_version: u32,
     pub claude: Option<ProviderRecord>,
     pub codex: Option<ProviderRecord>,
+    /// Added without a schema bump: files written before it simply lack the key.
+    #[serde(default)]
+    pub antigravity: Option<ProviderRecord>,
 }
 
 impl Default for SnapshotStore {
@@ -63,6 +66,7 @@ impl Default for SnapshotStore {
             schema_version: SNAPSHOT_SCHEMA_VERSION,
             claude: None,
             codex: None,
+            antigravity: None,
         }
     }
 }
@@ -104,6 +108,7 @@ impl SnapshotRepository {
         let previous = match record.provider {
             Provider::Claude => current.claude.as_ref(),
             Provider::Codex => current.codex.as_ref(),
+            Provider::Antigravity => current.antigravity.as_ref(),
         };
         if previous.is_some_and(|previous| record.revision <= previous.revision) {
             return Err(io::Error::new(
@@ -120,6 +125,10 @@ impl SnapshotRepository {
             },
             Provider::Codex => SnapshotStore {
                 codex: Some(record),
+                ..current
+            },
+            Provider::Antigravity => SnapshotStore {
+                antigravity: Some(record),
                 ..current
             },
         };
@@ -191,6 +200,15 @@ fn validate_store(store: &SnapshotStore) -> io::Result<()> {
             ));
         }
     }
+    if let Some(record) = &store.antigravity {
+        validate_record(record)?;
+        if record.provider != Provider::Antigravity {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "antigravity slot mismatch",
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -239,10 +257,10 @@ fn validate_json_schema(value: &serde_json::Value, legacy: bool) -> io::Result<(
         if legacy {
             &["claude", "codex"]
         } else {
-            &["schema_version", "claude", "codex"]
+            &["schema_version", "claude", "codex", "antigravity"]
         },
     )?;
-    for key in ["claude", "codex"] {
+    for key in ["claude", "codex", "antigravity"] {
         if let Some(record) = value.get(key).filter(|value| !value.is_null()) {
             validate_keys(record, &["provider", "latest", "last_outcome", "revision"])?;
             let outcome = &record["last_outcome"];

@@ -361,6 +361,12 @@ async fn provider_actors_progress_independently() {
     let service = RefreshService::new(
         RefreshHandle::spawn(claude, config()),
         RefreshHandle::spawn(codex, config()),
+        RefreshHandle::spawn(
+            Arc::new(crate::collectors::MissingCliCollector(
+                Provider::Antigravity,
+            )),
+            config(),
+        ),
     );
     settle().await;
     assert_eq!(*claude_calls.lock().expect("calls"), 1);
@@ -368,6 +374,7 @@ async fn provider_actors_progress_independently() {
     let states = service.get_provider_states();
     assert_eq!(states.claude.provider, Provider::Claude);
     assert_eq!(states.codex.provider, Provider::Codex);
+    assert_eq!(states.antigravity.provider, Provider::Antigravity);
 }
 
 #[tokio::test(start_paused = true)]

@@ -10,14 +10,15 @@ import {
 } from './presentation';
 
 const settings: AppSettings = {
-  schemaVersion: 6,
-  primaryProvider: 'claude',
+  schemaVersion: 7,
+  selectedProviders: ['claude', 'codex'],
   selectedPetId: 'tabby',
   bubblesEnabled: true,
   startAtLogin: false,
   notificationsEnabled: true,
   secondaryNotificationsEnabled: false,
-  ringMode: 'double',
+  antigravityGroup: 'Gemini 3 Pro',
+  displayAs: 'remaining',
   logicalPosition: { x: 12, y: 34 },
 };
 
@@ -37,15 +38,15 @@ const snapshot: ProviderUiSnapshot = {
 describe('renderer presentation projections', () => {
   it('selects only the settings-store fields from persisted settings', () => {
     expect(toSettingsStoreState(settings)).toEqual({
-      primaryProvider: 'claude',
+      selectedProviders: ['claude', 'codex'],
       selectedPetId: 'tabby',
       bubblesEnabled: true,
       startAtLogin: false,
       notificationsEnabled: true,
       secondaryNotificationsEnabled: false,
-      // Carried through so the panel can drive the overlay's ring count;
       // `schemaVersion` and `logicalPosition` deliberately stay behind.
-      ringMode: 'double',
+      antigravityGroup: 'Gemini 3 Pro',
+      displayAs: 'remaining',
     });
   });
 

@@ -202,6 +202,7 @@ impl RefreshHandle {
         let record = match provider {
             Provider::Claude => store.claude,
             Provider::Codex => store.codex,
+            Provider::Antigravity => store.antigravity,
         };
         let initial = record
             .map(provider_state_from_record)

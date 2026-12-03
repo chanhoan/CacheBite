@@ -98,8 +98,12 @@
   }
   /* UI-plan spec: the primary-provider star is amber, independent of the
      heading text color (which is near-black). */
+  /* `line-height: 0`: ★ falls back to a font with taller metrics, and its line
+     box would make only the primary's heading a pixel taller — pushing that
+     column's gauges out of line with the other column's. */
   .primary-star {
     color: #f59e0b;
+    line-height: 0;
   }
   .plan-chip {
     padding: 0.15rem 0.5rem;

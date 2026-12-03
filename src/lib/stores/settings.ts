@@ -1,25 +1,27 @@
 import { writable } from 'svelte/store';
-import type { Provider, RingMode } from '../contracts/domain';
+import type { DisplayAs, ProviderSelection } from '../contracts/domain';
 
 export interface SettingsState {
-  readonly primaryProvider: Provider;
+  readonly selectedProviders: ProviderSelection;
   readonly selectedPetId: string;
   readonly bubblesEnabled: boolean;
   readonly startAtLogin: boolean;
   readonly notificationsEnabled: boolean;
   readonly secondaryNotificationsEnabled: boolean;
-  readonly ringMode: RingMode;
+  readonly antigravityGroup: string | null;
+  readonly displayAs: DisplayAs;
 }
 export const defaultSettings: SettingsState = Object.freeze({
-  primaryProvider: 'claude',
+  // Must match the Rust default (`store/settings.rs`).
+  selectedProviders: ['claude'] as const,
   // Must match the Rust default (`store/settings.rs`).
   selectedPetId: 'tabby',
   bubblesEnabled: true,
   startAtLogin: false,
   notificationsEnabled: false,
   secondaryNotificationsEnabled: false,
-  // Must match the Rust default (`RingMode::Single`).
-  ringMode: 'single',
+  antigravityGroup: null,
+  displayAs: 'used',
 });
 export function createSettingsStore(initial: SettingsState = defaultSettings) {
   const { subscribe, update, set } = writable(Object.freeze({ ...initial }));
@@ -27,9 +29,6 @@ export function createSettingsStore(initial: SettingsState = defaultSettings) {
     subscribe,
     replace(value: SettingsState) {
       set(Object.freeze({ ...value }));
-    },
-    setPrimary(primaryProvider: Provider) {
-      update((state) => Object.freeze({ ...state, primaryProvider }));
     },
     setBubbles(bubblesEnabled: boolean) {
       update((state) => Object.freeze({ ...state, bubblesEnabled }));

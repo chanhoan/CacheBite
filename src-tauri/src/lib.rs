@@ -167,6 +167,16 @@ pub fn run() {
                 .and_then(collectors::codex::CodexCollector::new);
                 production_collectors(broker, native_codex)?
             };
+            // Phase 2 replaces the production arm with the real `agy` collector.
+            let antigravity: Arc<dyn collectors::Collector> = if fixture_mode {
+                Arc::new(collectors::UnavailableFixtureCollector(
+                    domain::Provider::Antigravity,
+                ))
+            } else {
+                Arc::new(collectors::MissingCliCollector(
+                    domain::Provider::Antigravity,
+                ))
+            };
             let snapshots = Arc::new(store::SnapshotRepository::new(&app_data));
             let history = Arc::new(store::HistoryRepository::new(&app_data));
             let persistence = refresh::RefreshPersistence::new(snapshots, history.clone());
@@ -178,6 +188,11 @@ pub fn run() {
                 )?,
                 refresh::RefreshHandle::spawn_persistent(
                     codex,
+                    refresh::SchedulerConfig::default(),
+                    persistence.clone(),
+                )?,
+                refresh::RefreshHandle::spawn_persistent(
+                    antigravity,
                     refresh::SchedulerConfig::default(),
                     persistence,
                 )?,
@@ -247,7 +262,7 @@ fn production_collectors(
         )?;
         let native_codex: Box<dyn collectors::Collector> = match native_codex {
             Ok(collector) => Box::new(collector),
-            Err(_) => Box::new(MissingCodexCollector),
+            Err(_) => Box::new(collectors::MissingCliCollector(domain::Provider::Codex)),
         };
         let codex = collectors::fallback::FallbackCollector::new(
             native_codex,
@@ -259,7 +274,7 @@ fn production_collectors(
 
     let codex: std::sync::Arc<dyn collectors::Collector> = match native_codex {
         Ok(collector) => std::sync::Arc::new(collector),
-        Err(_) => std::sync::Arc::new(MissingCodexCollector),
+        Err(_) => std::sync::Arc::new(collectors::MissingCliCollector(domain::Provider::Codex)),
     };
     Ok((
         std::sync::Arc::new(collectors::claude::ClaudeCollector::new(broker)),
@@ -522,21 +537,6 @@ fn configured_codex_search_path(
     override_path.or(process_path)
 }
 
-struct MissingCodexCollector;
-
-impl collectors::Collector for MissingCodexCollector {
-    fn provider(&self) -> domain::Provider {
-        domain::Provider::Codex
-    }
-
-    fn collect(
-        &self,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = domain::CollectionOutcome> + Send + '_>>
-    {
-        Box::pin(async { domain::CollectionOutcome::CliMissing })
-    }
-}
-
 fn restore_window_positions(app: &tauri::App, settings: &store::Settings) {
     use tauri::Manager;
     let Some(overlay) = app.get_webview_window("overlay") else {
@@ -627,14 +627,16 @@ mod tests {
             CollectorModeDto::for_fixture_gate(true),
             CollectorModeDto {
                 claude: CollectorMode::Fixture,
-                codex: CollectorMode::Fixture
+                codex: CollectorMode::Fixture,
+                antigravity: CollectorMode::Fixture
             }
         );
         assert_eq!(
             CollectorModeDto::for_fixture_gate(false),
             CollectorModeDto {
                 claude: CollectorMode::Production,
-                codex: CollectorMode::Production
+                codex: CollectorMode::Production,
+                antigravity: CollectorMode::Production
             }
         );
     }

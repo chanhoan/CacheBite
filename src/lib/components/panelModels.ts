@@ -29,7 +29,10 @@ export interface PanelProviderModel {
  * the user was just reading across to the other side. The ★ already says which
  * one is primary.
  */
-const PANEL_ORDER: readonly Provider[] = ['claude', 'codex'];
+const PANEL_ORDER = ['claude', 'codex'] as const;
+
+/** The providers the v1 panel has columns for; Antigravity has none yet. */
+export type PanelProviderId = (typeof PANEL_ORDER)[number];
 
 /**
  * Whether a provider counts as connected. Same line the engine draws for its
@@ -47,8 +50,8 @@ export const isProviderConnected = (system: SystemState): boolean =>
  * both sign-in instructions with nowhere to appear.
  */
 export function visiblePanelProviders(
-  providers: Readonly<Record<Provider, PanelProviderModel>>,
-): readonly Provider[] {
+  providers: Readonly<Record<PanelProviderId, PanelProviderModel>>,
+): readonly PanelProviderId[] {
   const connected = PANEL_ORDER.filter((provider) =>
     isProviderConnected(providers[provider].system),
   );

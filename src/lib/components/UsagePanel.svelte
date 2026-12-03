@@ -4,7 +4,7 @@
   import { primaryCandidate, visiblePanelProviders } from './panelModels.js';
   /** @typedef {import('./panelModels').PanelProviderModel} PanelProvider */
   /** @typedef {import('../contracts/domain').Provider} Provider */
-  /** @type {{ providers: { claude: PanelProvider; codex: PanelProvider }; primary: Provider; refreshing: Readonly<Record<Provider, boolean>>; nowMs?: number; updateAvailable?: boolean; onRefresh?: (provider: Provider) => void; onPrimary?: (provider: Provider) => void; onSettings?: () => void; onClose?: () => void; onQuit?: () => void }} */
+  /** @type {{ providers: Readonly<Record<import('./panelModels').PanelProviderId, PanelProvider>>; primary: Provider; refreshing: Readonly<Record<Provider, boolean>>; nowMs?: number; updateAvailable?: boolean; onRefresh?: (provider: Provider) => void; onPrimary?: (provider: Provider) => void; onSettings?: () => void; onClose?: () => void; onQuit?: () => void }} */
   let {
     providers,
     primary,

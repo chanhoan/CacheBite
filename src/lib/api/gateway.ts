@@ -3,8 +3,9 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type {
   Provider,
+  DisplayAs,
   FailureClass,
-  RingMode,
+  ProviderSelection,
   UnavailableReason,
 } from '../contracts/domain';
 import type { ProviderUiSnapshotWire } from './providerSnapshot';
@@ -22,18 +23,17 @@ export interface ProviderBackendStateWire {
   readonly expired: boolean;
   readonly reset_pending: boolean;
 }
-// Re-exported so the wire DTOs below read as one contract; `RingMode` itself is
-// a plain domain union and lives with the other domain types.
-export type { RingMode };
 export interface AppSettings {
   readonly schemaVersion: number;
-  readonly primaryProvider: Provider;
+  /** One to three providers, in display order, without duplicates. */
+  readonly selectedProviders: ProviderSelection;
   readonly selectedPetId: string;
   readonly bubblesEnabled: boolean;
   readonly startAtLogin: boolean;
   readonly notificationsEnabled: boolean;
   readonly secondaryNotificationsEnabled: boolean;
-  readonly ringMode: RingMode;
+  readonly antigravityGroup: string | null;
+  readonly displayAs: DisplayAs;
   readonly logicalPosition: { readonly x: number; readonly y: number };
 }
 export interface HistoryPointModel {
@@ -48,6 +48,7 @@ export interface HistorySampleModel {
 export interface HistoryModels {
   readonly claude: readonly HistorySampleModel[];
   readonly codex: readonly HistorySampleModel[];
+  readonly antigravity: readonly HistorySampleModel[];
 }
 export interface PetPackageModel {
   readonly manifest: unknown;
@@ -80,6 +81,7 @@ export type PanelVisibility = 'shown' | 'hidden';
 export interface CollectorModeDiagnostic {
   readonly claude: CollectorMode;
   readonly codex: CollectorMode;
+  readonly antigravity: CollectorMode;
 }
 /**
  * Why an update attempt did not complete. Typed rather than a message so no
@@ -118,6 +120,7 @@ export interface AppGateway {
   getProviderStates(): Promise<{
     claude: ProviderBackendStateWire;
     codex: ProviderBackendStateWire;
+    antigravity: ProviderBackendStateWire;
   }>;
   listenProviderStates(
     next: (state: ProviderBackendStateWire) => void,
@@ -171,18 +174,20 @@ export interface AppGateway {
 
 type SettingsWire = {
   schema_version: number;
-  primary_provider: Provider;
+  selected_providers: ProviderSelection;
   selected_pet_id: string;
   bubble_enabled: boolean;
   start_at_login: boolean;
   notification_enabled: boolean;
   secondary_notification_enabled: boolean;
-  ring_mode: RingMode;
+  antigravity_group: string | null;
+  display_as: DisplayAs;
   logical_position: { x: number; y: number };
 };
 type HistoryWire = {
   claude: { samples: HistorySampleWire[] };
   codex: { samples: HistorySampleWire[] };
+  antigravity: { samples: HistorySampleWire[] };
 };
 type PetPackageWire = { manifest: unknown; asset_base_url: string };
 type HistorySampleWire = {
@@ -193,24 +198,26 @@ type HistorySampleWire = {
 type HistoryPointWire = { used_percent: number; starts_new_segment: boolean };
 const fromSettings = (wire: SettingsWire): AppSettings => ({
   schemaVersion: wire.schema_version,
-  primaryProvider: wire.primary_provider,
+  selectedProviders: wire.selected_providers,
   selectedPetId: wire.selected_pet_id,
   bubblesEnabled: wire.bubble_enabled,
   startAtLogin: wire.start_at_login,
   notificationsEnabled: wire.notification_enabled,
   secondaryNotificationsEnabled: wire.secondary_notification_enabled,
-  ringMode: wire.ring_mode,
+  antigravityGroup: wire.antigravity_group,
+  displayAs: wire.display_as,
   logicalPosition: wire.logical_position,
 });
 const toSettings = (settings: AppSettings): SettingsWire => ({
   schema_version: settings.schemaVersion,
-  primary_provider: settings.primaryProvider,
+  selected_providers: settings.selectedProviders,
   selected_pet_id: settings.selectedPetId,
   bubble_enabled: settings.bubblesEnabled,
   start_at_login: settings.startAtLogin,
   notification_enabled: settings.notificationsEnabled,
   secondary_notification_enabled: settings.secondaryNotificationsEnabled,
-  ring_mode: settings.ringMode,
+  antigravity_group: settings.antigravityGroup,
+  display_as: settings.displayAs,
   logical_position: settings.logicalPosition,
 });
 const historySamples = (samples: HistorySampleWire[]): HistorySampleModel[] =>
@@ -265,6 +272,7 @@ export const tauriGateway: AppGateway = {
     return {
       claude: historySamples(wire.claude.samples),
       codex: historySamples(wire.codex.samples),
+      antigravity: historySamples(wire.antigravity.samples),
     };
   },
   refreshProvider: (provider) => invokeNative('refresh_provider', { provider }),

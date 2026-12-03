@@ -1,4 +1,5 @@
 <script>
+  import { PROVIDER_NAME, withPrimary } from '../contracts/domain';
   /** @type {{ settings: import('../state/presentation').SettingsStoreState; theme?: import('../state/theme').ThemePreference; autostartAvailable?: boolean; hideShowHotkeyLabel?: string; hideShowHotkeyAvailable?: boolean; pets?: readonly import('../api/gateway').PetSummaryModel[]; availableUpdateVersion?: string | null; updateBusy?: boolean; onChange?: (settings: import('../state/presentation').SettingsStoreState) => void; onThemeChange?: (theme: import('../state/theme').ThemePreference) => void; onInstallUpdate?: () => void }} */
   let {
     settings,
@@ -30,8 +31,14 @@
   /** @param {string} value @returns {import('../contracts/domain').Provider} */
   const asProvider = (value) => (value === 'codex' ? 'codex' : 'claude');
 
-  /** @param {string} value @returns {import('../contracts/domain').RingMode} */
-  const asRingMode = (value) => (value === 'double' ? 'double' : 'single');
+  /** The providers these two selects offer; Antigravity has no collector yet. */
+  const RING_PROVIDERS = /** @type {const} */ (['claude', 'codex']);
+
+  const first = $derived(settings.selectedProviders[0]);
+
+  /** @param {string} value @returns {import('../contracts/domain').ProviderSelection} */
+  const withSecond = (value) =>
+    value === 'none' ? [first] : [first, asProvider(value)];
 
   /** @param {string} value @returns {import('../state/theme').ThemePreference} */
   const asTheme = (value) =>
@@ -88,11 +95,14 @@
   >
   <label class="field"
     >Primary provider <select
-      value={settings.primaryProvider}
+      value={first}
       onchange={(event) =>
         onChange({
           ...settings,
-          primaryProvider: asProvider(event.currentTarget.value),
+          selectedProviders: withPrimary(
+            settings.selectedProviders,
+            asProvider(event.currentTarget.value),
+          ),
         })}
       ><option value="claude">Claude</option><option value="codex">Codex</option
       ></select
@@ -101,19 +111,20 @@
   <!-- Sits directly under Primary provider: that control is the answer to
        "which one is the big ring". -->
   <label class="field"
-    >Ring <select
-      value={settings.ringMode}
+    >Second ring <select
+      value={settings.selectedProviders[1] ?? 'none'}
       onchange={(event) =>
         onChange({
           ...settings,
-          ringMode: asRingMode(event.currentTarget.value),
+          selectedProviders: withSecond(event.currentTarget.value),
         })}
-      ><option value="single">Single</option><option value="double"
-        >Double</option
-      ></select
+      ><option value="none">None</option
+      >{#each RING_PROVIDERS.filter((provider) => provider !== first) as provider (provider)}<option
+          value={provider}>{PROVIDER_NAME[provider]}</option
+        >{/each}</select
     ></label
   >
-  <p class="field-help">Double adds a small ring for the second provider.</p>
+  <p class="field-help">Adds a small ring for a second provider.</p>
   <label class="field"
     >Pet <select
       value={settings.selectedPetId}

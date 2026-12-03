@@ -1,5 +1,6 @@
 import { mockIPC } from '@tauri-apps/api/mocks';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { rendererFixtureGateway } from './fixtureGateway';
 import { tauriGateway } from './gateway';
 
 const windowMock = vi.hoisted(() => ({
@@ -28,13 +29,15 @@ vi.mock('@tauri-apps/api/window', () => ({
 }));
 
 const settingsWire = {
-  schema_version: 5,
-  primary_provider: 'claude',
+  schema_version: 7,
+  selected_providers: ['claude', 'antigravity'],
   selected_pet_id: 'pet',
   bubble_enabled: true,
   start_at_login: false,
   notification_enabled: false,
   secondary_notification_enabled: false,
+  antigravity_group: 'Gemini 3 Pro',
+  display_as: 'remaining',
   logical_position: { x: 1, y: 2 },
 } as const;
 
@@ -61,6 +64,48 @@ describe('typed Tauri gateway', () => {
     vi.useRealTimers();
   });
 
+  it('reads cached host metrics without IPC arguments and keeps unavailable fields', async () => {
+    const snapshot = {
+      cpu: { used_percent: 0, level: 'normal' },
+      ram: null,
+      disk: null,
+      volumes: null,
+    };
+    const invoked = vi.fn().mockReturnValue(snapshot);
+    mockIPC((command, args) => invoked(command, args));
+
+    expect(await tauriGateway.getHostMetrics()).toEqual(snapshot);
+    expect(invoked).toHaveBeenCalledExactlyOnceWith('get_host_metrics', undefined);
+  });
+
+  it('returns fixture volume details only from the panel', async () => {
+    const originalUrl = window.location.href;
+    try {
+      window.history.replaceState(null, '', '/');
+      const overlay = await rendererFixtureGateway.getHostMetrics();
+      expect(overlay.volumes).toBeNull();
+      expect(overlay.cpu?.level).toBe('normal');
+      expect(overlay.ram?.level).toBe('warning');
+      expect(overlay.disk?.level).toBe('danger');
+
+      window.history.replaceState(null, '', '?window=panel');
+      const panel = await rendererFixtureGateway.getHostMetrics();
+      expect(panel).toEqual({
+        ...overlay,
+        volumes: [
+          {
+            ...overlay.disk,
+            volume_number: 1,
+            total_bytes: 512 * 2 ** 30,
+            available_bytes: 32 * 2 ** 30,
+          },
+        ],
+      });
+    } finally {
+      window.history.replaceState(null, '', originalUrl);
+    }
+  });
+
   it('maps settings in both directions', async () => {
     const calls: Array<[string, unknown]> = [];
     mockIPC((command, args) => {
@@ -72,8 +117,10 @@ describe('typed Tauri gateway', () => {
     });
     const loaded = await tauriGateway.getSettings();
     expect(loaded).toMatchObject({
-      primaryProvider: 'claude',
+      selectedProviders: ['claude', 'antigravity'],
       selectedPetId: 'pet',
+      antigravityGroup: 'Gemini 3 Pro',
+      displayAs: 'remaining',
     });
     await tauriGateway.updateSettings({
       ...loaded,
@@ -83,6 +130,9 @@ describe('typed Tauri gateway', () => {
       settings: {
         notification_enabled: true,
         selected_pet_id: 'pet',
+        selected_providers: ['claude', 'antigravity'],
+        antigravity_group: 'Gemini 3 Pro',
+        display_as: 'remaining',
       },
     });
     // The shortcut is a fixed native constant, so it must not ride along on
@@ -107,6 +157,7 @@ describe('typed Tauri gateway', () => {
             ],
           },
           codex: { samples: [] },
+          antigravity: { samples: [] },
         };
       if (command === 'get_collector_mode')
         return { claude: 'fixture', codex: 'fixture' };

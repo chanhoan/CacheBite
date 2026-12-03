@@ -81,6 +81,7 @@ impl From<ProviderState> for ProviderStateDto {
 pub struct ProviderStatesDto {
     pub claude: ProviderStateDto,
     pub codex: ProviderStateDto,
+    pub antigravity: ProviderStateDto,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -115,6 +116,7 @@ pub struct WindowStateDto {
 pub struct CollectorModeDto {
     pub claude: CollectorMode,
     pub codex: CollectorMode,
+    pub antigravity: CollectorMode,
 }
 
 impl CollectorModeDto {
@@ -127,6 +129,7 @@ impl CollectorModeDto {
         Self {
             claude: mode,
             codex: mode,
+            antigravity: mode,
         }
     }
 }
@@ -206,6 +209,7 @@ pub fn get_provider_states(
     Ok(ProviderStatesDto {
         claude: states.claude.into(),
         codex: states.codex.into(),
+        antigravity: states.antigravity.into(),
     })
 }
 
@@ -674,7 +678,7 @@ pub fn quit(window: tauri::WebviewWindow, app: AppHandle) -> Result<(), IpcError
 }
 
 pub fn emit_provider_states(app: &AppHandle, service: &RefreshService) {
-    for provider in [Provider::Claude, Provider::Codex] {
+    for provider in [Provider::Claude, Provider::Codex, Provider::Antigravity] {
         let app = app.clone();
         let mut states = service.subscribe(provider);
         tauri::async_runtime::spawn(async move {

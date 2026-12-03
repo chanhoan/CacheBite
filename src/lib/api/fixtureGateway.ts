@@ -1,4 +1,5 @@
 import type { AppGateway, ProviderBackendStateWire } from './gateway';
+import type { Provider } from '../contracts/domain';
 
 const FIXTURE_NOW_MS = Date.now();
 const FIXTURE_CAPTURED_AT = new Date(FIXTURE_NOW_MS).toISOString();
@@ -38,7 +39,7 @@ const provider = (name: 'claude' | 'codex'): ProviderBackendStateWire => ({
  * derives `unavailable` from that, which is what makes the panel drop its
  * column — the single-column layout has no other way to be reached.
  */
-const disconnected = (name: 'claude' | 'codex'): ProviderBackendStateWire => ({
+const disconnected = (name: Provider): ProviderBackendStateWire => ({
   provider: name,
   revision: 1,
   snapshot: null,
@@ -49,7 +50,11 @@ const disconnected = (name: 'claude' | 'codex'): ProviderBackendStateWire => ({
 });
 
 export const rendererFixtureGateway: AppGateway = {
-  getCollectorMode: async () => ({ claude: 'fixture', codex: 'fixture' }),
+  getCollectorMode: async () => ({
+    claude: 'fixture',
+    codex: 'fixture',
+    antigravity: 'fixture',
+  }),
   getProviderStates: async () => ({
     claude: provider('claude'),
     // Opened only by `?panel=single`. The default keeps both providers
@@ -58,25 +63,27 @@ export const rendererFixtureGateway: AppGateway = {
       new URLSearchParams(window.location.search).get('panel') === 'single'
         ? disconnected('codex')
         : provider('codex'),
+    antigravity: disconnected('antigravity'),
   }),
   getSettings: async () => ({
-    schemaVersion: 6,
-    primaryProvider: 'claude',
+    schemaVersion: 7,
     selectedPetId: 'fixture-pet',
     bubblesEnabled: true,
     startAtLogin: false,
     notificationsEnabled: false,
     secondaryNotificationsEnabled: false,
     // Opt-in via `?ring=double`, the same query-parameter channel the toast
-    // layout spec uses below. Defaulting to `single` keeps every existing spec
-    // on the layout it was written against; the double-ring specs are the only
-    // place a real engine ever evaluates `offset-path`, the satellite's
+    // layout spec uses below. Defaulting to one provider keeps every existing
+    // spec on the layout it was written against; the double-ring specs are the
+    // only place a real engine ever evaluates `offset-path`, the satellite's
     // placement, or the z-order that carries the perspective — none of which
     // jsdom computes.
-    ringMode:
+    selectedProviders:
       new URLSearchParams(window.location.search).get('ring') === 'double'
-        ? 'double'
-        : 'single',
+        ? ['claude', 'codex']
+        : ['claude'],
+    antigravityGroup: null,
+    displayAs: 'used',
     logicalPosition: { x: 0, y: 0 },
   }),
   listenProviderStates: async (next) => {
@@ -136,6 +143,7 @@ export const rendererFixtureGateway: AppGateway = {
       },
     ],
     codex: [],
+    antigravity: [],
   }),
   refreshProvider: async () => undefined,
   startDragging: async () => undefined,

@@ -47,7 +47,7 @@ fn snapshot(provider: Provider, revision: u64) -> ProviderUsageSnapshot {
         captured_at: OffsetDateTime::UNIX_EPOCH,
         source: match provider {
             Provider::Claude => Source::OauthApi,
-            Provider::Codex => Source::CliRpc,
+            Provider::Codex | Provider::Antigravity => Source::CliRpc,
         },
         is_cached: false,
         revision,
@@ -59,7 +59,7 @@ fn settings_round_trip_is_versioned_and_atomic() {
     let dir = TempDir::new().expect("temp dir");
     let repository = SettingsRepository::new(dir.path());
     let settings = Settings {
-        primary_provider: Provider::Codex,
+        selected_providers: vec![Provider::Codex, Provider::Antigravity],
         selected_pet_id: "generated-idle".into(),
         bubble_enabled: false,
         start_at_login: true,
@@ -136,11 +136,11 @@ fn legacy_settings_are_migrated_and_rewritten() {
 
     let loaded = SettingsRepository::new(dir.path()).load().expect("migrate");
 
-    assert_eq!(loaded.schema_version, 6);
+    assert_eq!(loaded.schema_version, 7);
     assert_eq!(loaded.selected_pet_id, "old-pet");
     assert!(!loaded.bubble_enabled);
     let rewritten = fs::read_to_string(dir.path().join("settings.json")).expect("rewritten");
-    assert!(rewritten.contains("\"schema_version\": 6"));
+    assert!(rewritten.contains("\"schema_version\": 7"));
 }
 
 #[test]
@@ -154,7 +154,7 @@ fn version_one_settings_migrate_with_notifications_off() {
     let loaded = SettingsRepository::new(dir.path())
         .load()
         .expect("migrate v1");
-    assert_eq!(loaded.schema_version, 6);
+    assert_eq!(loaded.schema_version, 7);
     assert!(!loaded.notification_enabled);
 }
 
@@ -169,16 +169,16 @@ fn version_two_settings_migrate_with_secondary_notifications_off() {
     let loaded = SettingsRepository::new(dir.path())
         .load()
         .expect("migrate v2");
-    assert_eq!(loaded.schema_version, 6);
+    assert_eq!(loaded.schema_version, 7);
     assert!(loaded.notification_enabled);
     assert!(!loaded.secondary_notification_enabled);
 }
 
-/// v5 is the shape every machine on the previous release carries. The added
-/// `ring_mode` must default to `Single` without costing the user anything else
-/// in the file — and without the `deny_unknown_fields` arms quarantining it.
+/// v5 had no ring mode: its single primary becomes the only selection, without
+/// costing the user anything else in the file — and without the
+/// `deny_unknown_fields` arms quarantining it.
 #[test]
-fn version_five_settings_migrate_with_ring_mode_single() {
+fn version_five_settings_migrate_to_a_single_selected_provider() {
     let dir = TempDir::new().expect("temp dir");
     fs::write(
         dir.path().join("settings.json"),
@@ -188,9 +188,8 @@ fn version_five_settings_migrate_with_ring_mode_single() {
 
     let loaded = SettingsRepository::new(dir.path()).load().expect("load v5");
 
-    assert_eq!(loaded.schema_version, 6);
-    assert_eq!(loaded.ring_mode, RingMode::Single);
-    assert_eq!(loaded.primary_provider, Provider::Codex);
+    assert_eq!(loaded.schema_version, 7);
+    assert_eq!(loaded.selected_providers, vec![Provider::Codex]);
     assert_eq!(loaded.selected_pet_id, "corgi");
     assert!(loaded.start_at_login);
     assert!(loaded.secondary_notification_enabled);
@@ -198,19 +197,190 @@ fn version_five_settings_migrate_with_ring_mode_single() {
     assert_eq!(loaded.logical_position.y, 220.5);
 }
 
-/// `ring_mode` must survive a save/load cycle, not just the migration default.
+/// The v7 fields must survive a save/load cycle, not just the migration default.
 #[test]
-fn ring_mode_round_trips_through_the_settings_file() {
+fn v7_fields_round_trip_through_the_settings_file() {
     let dir = TempDir::new().expect("temp dir");
     let repository = SettingsRepository::new(dir.path());
     let settings = Settings {
-        ring_mode: RingMode::Double,
+        selected_providers: vec![Provider::Antigravity, Provider::Claude, Provider::Codex],
+        antigravity_group: Some("Gemini 3 Pro".into()),
+        display_as: DisplayAs::Remaining,
         ..Settings::default()
     };
 
     repository.save(&settings).expect("save settings");
 
-    assert_eq!(repository.load().expect("load").ring_mode, RingMode::Double);
+    assert_eq!(repository.load().expect("load"), settings);
+}
+
+fn v6_settings(primary: &str, ring_mode: &str) -> String {
+    format!(
+        r#"{{"schema_version":6,"primary_provider":"{primary}","selected_pet_id":"corgi","bubble_enabled":false,"start_at_login":true,"notification_enabled":true,"secondary_notification_enabled":true,"ring_mode":"{ring_mode}","logical_position":{{"x":-232.5,"y":220.5}}}}"#
+    )
+}
+
+#[test]
+fn version_six_single_ring_migrates_to_one_selected_provider() {
+    let dir = TempDir::new().expect("temp dir");
+    fs::write(
+        dir.path().join("settings.json"),
+        v6_settings("codex", "single"),
+    )
+    .expect("write v6 settings");
+
+    let loaded = SettingsRepository::new(dir.path()).load().expect("load v6");
+
+    assert_eq!(loaded.schema_version, 7);
+    assert_eq!(loaded.selected_providers, vec![Provider::Codex]);
+    assert_eq!(loaded.selected_pet_id, "corgi");
+    assert!(!loaded.bubble_enabled);
+    assert!(loaded.start_at_login);
+    assert!(loaded.notification_enabled);
+    assert!(loaded.secondary_notification_enabled);
+    assert_eq!(loaded.antigravity_group, None);
+    assert_eq!(loaded.display_as, DisplayAs::Used);
+    assert_eq!(loaded.logical_position.x, -232.5);
+}
+
+#[test]
+fn version_six_double_ring_migrates_to_two_selected_providers() {
+    for (primary, expected) in [
+        ("codex", vec![Provider::Codex, Provider::Claude]),
+        ("claude", vec![Provider::Claude, Provider::Codex]),
+    ] {
+        let dir = TempDir::new().expect("temp dir");
+        fs::write(
+            dir.path().join("settings.json"),
+            v6_settings(primary, "double"),
+        )
+        .expect("write v6 settings");
+
+        let loaded = SettingsRepository::new(dir.path()).load().expect("load v6");
+
+        assert_eq!(loaded.selected_providers, expected);
+    }
+}
+
+#[test]
+fn settings_reject_empty_oversized_or_duplicate_selection() {
+    let dir = TempDir::new().expect("temp dir");
+    let repository = SettingsRepository::new(dir.path());
+    for selected_providers in [
+        vec![],
+        vec![
+            Provider::Claude,
+            Provider::Codex,
+            Provider::Antigravity,
+            Provider::Claude,
+        ],
+        vec![Provider::Claude, Provider::Claude],
+    ] {
+        let error = repository
+            .save(&Settings {
+                selected_providers,
+                ..Settings::default()
+            })
+            .expect_err("invalid selection must be rejected");
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    }
+}
+
+#[test]
+fn settings_reject_invalid_antigravity_group() {
+    let dir = TempDir::new().expect("temp dir");
+    let repository = SettingsRepository::new(dir.path());
+    for group in [String::new(), "g".repeat(65), "a\nb".into()] {
+        let error = repository
+            .save(&Settings {
+                antigravity_group: Some(group),
+                ..Settings::default()
+            })
+            .expect_err("invalid group must be rejected");
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    }
+    repository
+        .save(&Settings {
+            antigravity_group: Some("g".repeat(64)),
+            ..Settings::default()
+        })
+        .expect("64-char group is valid");
+}
+
+#[test]
+fn idle_pet_with_antigravity_first_is_repaired_to_tabby() {
+    let dir = TempDir::new().expect("temp dir");
+    let mut value = serde_json::to_value(Settings {
+        selected_providers: vec![Provider::Antigravity],
+        ..Settings::default()
+    })
+    .expect("serialize");
+    value["selected_pet_id"] = serde_json::json!("idle");
+    fs::write(
+        dir.path().join("settings.json"),
+        serde_json::to_vec(&value).expect("serialize"),
+    )
+    .expect("write settings");
+
+    let loaded = SettingsRepository::new(dir.path()).load().expect("load");
+
+    assert_eq!(loaded.selected_pet_id, "tabby");
+}
+
+#[test]
+fn snapshot_store_without_antigravity_key_still_loads() {
+    let dir = TempDir::new().expect("temp dir");
+    let mut value = serde_json::to_value(SnapshotStore {
+        claude: Some(ProviderRecord::success(snapshot(Provider::Claude, 1))),
+        ..SnapshotStore::default()
+    })
+    .expect("serialize");
+    value.as_object_mut().expect("object").remove("antigravity");
+    fs::write(
+        dir.path().join("snapshots.json"),
+        serde_json::to_vec(&value).expect("serialize"),
+    )
+    .expect("write snapshots");
+
+    let loaded = SnapshotRepository::new(dir.path()).load().expect("load");
+
+    assert!(loaded.claude.is_some());
+    assert_eq!(loaded.antigravity, None);
+    assert_eq!(fs::read_dir(dir.path()).expect("read dir").count(), 1);
+}
+
+#[test]
+fn antigravity_snapshot_round_trips_without_quarantine() {
+    let dir = TempDir::new().expect("temp dir");
+    let repository = SnapshotRepository::new(dir.path());
+    let record = ProviderRecord::success(snapshot(Provider::Antigravity, 1));
+
+    repository.save_provider(record.clone()).expect("save");
+
+    assert_eq!(repository.load().expect("load").antigravity, Some(record));
+    assert_eq!(fs::read_dir(dir.path()).expect("read dir").count(), 1);
+}
+
+#[test]
+fn history_without_antigravity_key_loads_and_appends_antigravity() {
+    let dir = TempDir::new().expect("temp dir");
+    let now = OffsetDateTime::UNIX_EPOCH + time::Duration::days(1);
+    let mut value = serde_json::to_value(HistoryStore::default()).expect("serialize");
+    value.as_object_mut().expect("object").remove("antigravity");
+    fs::write(
+        dir.path().join("history.json"),
+        serde_json::to_vec(&value).expect("serialize"),
+    )
+    .expect("write history");
+    let repository = HistoryRepository::new(dir.path());
+    let mut sample = snapshot(Provider::Antigravity, 1);
+    sample.captured_at = now;
+
+    assert!(repository.append_success(&sample, now).expect("append"));
+
+    let loaded = repository.load_at(now).expect("load");
+    assert_eq!(loaded.antigravity.samples.len(), 1);
+    assert!(loaded.claude.samples.is_empty());
 }
 
 #[test]
@@ -224,7 +394,7 @@ fn version_three_settings_migrate_to_the_current_schema() {
     let loaded = SettingsRepository::new(dir.path())
         .load()
         .expect("migrate v3");
-    assert_eq!(loaded.schema_version, 6);
+    assert_eq!(loaded.schema_version, 7);
 }
 
 /// The shape a machine on the previous build actually carries: the hotkey was
@@ -241,8 +411,8 @@ fn version_four_settings_drop_the_persisted_hotkey() {
 
     let loaded = SettingsRepository::new(dir.path()).load().expect("load v4");
 
-    assert_eq!(loaded.schema_version, 6);
-    assert_eq!(loaded.primary_provider, Provider::Codex);
+    assert_eq!(loaded.schema_version, 7);
+    assert_eq!(loaded.selected_providers, vec![Provider::Codex]);
     assert_eq!(loaded.selected_pet_id, "corgi");
     assert!(loaded.start_at_login);
     assert!(loaded.secondary_notification_enabled);
@@ -263,7 +433,7 @@ fn version_four_settings_with_a_custom_hotkey_migrate_without_quarantine() {
 
     let loaded = SettingsRepository::new(dir.path()).load().expect("load v4");
 
-    assert_eq!(loaded.schema_version, 6);
+    assert_eq!(loaded.schema_version, 7);
     assert!(!loaded.bubble_enabled);
     assert_eq!(loaded.logical_position.x, 12.0);
     // A quarantine would leave the corrupt copy beside the rewritten file.
@@ -457,6 +627,7 @@ fn unknown_forbidden_fields_are_quarantined_instead_of_silently_loaded() {
         schema_version: 1,
         claude: Some(ProviderRecord::success(snapshot(Provider::Claude, 1))),
         codex: None,
+        antigravity: None,
     })
     .expect("serialize");
     value["claude"]["latest"]["raw_body"] = serde_json::json!("SECRET_MARKER");
@@ -552,6 +723,7 @@ fn history_keeps_only_fresh_successes_and_applies_retention_and_cap() {
         schema_version: 1,
         claude: HistoryProvider::default(),
         codex: HistoryProvider { samples },
+        antigravity: HistoryProvider::default(),
     };
     fs::write(
         dir.path().join("history.json"),
@@ -671,7 +843,7 @@ fn version_two_settings_carrying_the_retired_cat_pet_migrate_to_tabby() {
 
     // The V2 upgrade rewrites the file, then re-reads it so the current-schema
     // pass can repair the pet id the old file carried over.
-    assert_eq!(loaded.schema_version, 6);
+    assert_eq!(loaded.schema_version, 7);
     assert_eq!(loaded.selected_pet_id, "tabby");
     assert!(loaded.notification_enabled);
     assert_eq!(loaded.logical_position, LogicalPosition { x: 4.0, y: 8.0 });
@@ -700,7 +872,7 @@ fn save_position_is_atomic_validated_and_preserves_other_settings() {
     let repository = SettingsRepository::new(dir.path());
     repository
         .save(&Settings {
-            primary_provider: Provider::Codex,
+            selected_providers: vec![Provider::Codex],
             bubble_enabled: false,
             ..Settings::default()
         })
@@ -709,7 +881,7 @@ fn save_position_is_atomic_validated_and_preserves_other_settings() {
         .save_position(LogicalPosition { x: -12.5, y: 20.0 })
         .unwrap();
     let loaded = repository.load().unwrap();
-    assert_eq!(loaded.primary_provider, Provider::Codex);
+    assert_eq!(loaded.selected_providers, vec![Provider::Codex]);
     assert!(!loaded.bubble_enabled);
     assert_eq!(
         loaded.logical_position,

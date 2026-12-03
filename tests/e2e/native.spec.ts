@@ -15,7 +15,7 @@ type HistoryStore = {
 };
 
 type NativeSettings = {
-  primary_provider: 'claude' | 'codex';
+  selected_providers: ['claude' | 'codex' | 'antigravity', ...string[]];
 };
 
 type NativeWindowState = {
@@ -163,7 +163,7 @@ describe(`CacheBite native ${expectedMode} composition smoke`, () => {
   });
 
   const waitForPersistedPrimary = async (
-    provider: NativeSettings['primary_provider'],
+    provider: NativeSettings['selected_providers'][0],
   ) => {
     let settings: InvokeResult<NativeSettings> | undefined;
     await browser.waitUntil(
@@ -172,7 +172,7 @@ describe(`CacheBite native ${expectedMode} composition smoke`, () => {
           await invokeFromCurrentWindow<NativeSettings>('get_settings');
         return (
           settings.status === 'resolved' &&
-          settings.value.primary_provider === provider
+          settings.value.selected_providers[0] === provider
         );
       },
       {
