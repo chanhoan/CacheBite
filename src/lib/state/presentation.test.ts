@@ -31,6 +31,7 @@ const snapshot: ProviderUiSnapshot = {
   source: 'cli_rpc',
   isCached: false,
   revision: 1,
+  groups: null,
   failureClass: null,
   unavailableReason: null,
 };

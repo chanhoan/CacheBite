@@ -30,6 +30,7 @@ function snapshot(
     source: 'oauth_api',
     isCached: false,
     revision: 1,
+    groups: null,
     failureClass: null,
     unavailableReason: null,
     ...overrides,
@@ -37,10 +38,13 @@ function snapshot(
 }
 
 describe('domain presentation rules', () => {
-  it('maps the snake_case IPC DTO into the renderer model', () => {
+  it.each([
+    { provider: 'codex' as const },
+    { provider: 'antigravity' as const, groups: ['Gemini Models'] },
+  ])('maps the snake_case IPC DTO for $provider', (input) => {
     expect(
       fromProviderUiSnapshotWire({
-        provider: 'codex',
+        ...input,
         plan_type: null,
         session: { used_percent: 70, window_minutes: 300, resets_at: null },
         weekly: null,
@@ -52,7 +56,8 @@ describe('domain presentation rules', () => {
         unavailable_reason: null,
       }),
     ).toMatchObject({
-      provider: 'codex',
+      provider: input.provider,
+      groups: input.groups ?? null,
       planType: null,
       capturedAt: '2026-07-16T12:00:00Z',
       isCached: true,
@@ -280,6 +285,25 @@ describe('domain presentation rules', () => {
         kind: 'snapshot_expired',
         revision: 4,
         unavailableReason: 'not_installed',
+        failureClass: null,
+      },
+      NOW,
+    );
+    expect(derivePetUiState(result.state, NOW).system).toBe('unavailable');
+  });
+
+  it('degrades an expired Antigravity snapshot to unavailable for no quota', () => {
+    const state = applyProviderUpdate(
+      createProviderState('antigravity'),
+      { kind: 'credentials_missing', revision: 1 },
+      NOW,
+    ).state;
+    const result = applyProviderUpdate(
+      state,
+      {
+        kind: 'snapshot_expired',
+        revision: 2,
+        unavailableReason: 'no_quota',
         failureClass: null,
       },
       NOW,

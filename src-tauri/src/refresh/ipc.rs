@@ -330,6 +330,7 @@ pub fn update_settings(
     window: tauri::WebviewWindow,
     app: AppHandle,
     repository: State<'_, SettingsRepository>,
+    service: State<'_, RefreshService>,
     settings: Settings,
 ) -> Result<Settings, IpcError> {
     authorize(&window, NativeCommand::UpdateSettings)?;
@@ -352,6 +353,7 @@ pub fn update_settings(
             result.map_err(|_| ())
         },
     )?;
+    service.apply_antigravity_schedule(&previous, &settings);
     // Persistence and OS integrations are committed at this point. Reporting
     // an event-delivery failure as a save failure would invite the caller to
     // retry a transaction that already succeeded.

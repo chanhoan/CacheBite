@@ -17,7 +17,8 @@ use super::*;
 use crate::{
     collectors::Collector,
     domain::{
-        CollectionOutcome, FailureClass, Provider, ProviderUsageSnapshot, Source, UsageWindow,
+        CollectionOutcome, FailureClass, Provider, ProviderUsageSnapshot, Source,
+        UnavailableReason, UsageWindow,
     },
     store::{HistoryRepository, ProviderRecord, SnapshotRepository, SnapshotStore},
 };
@@ -84,17 +85,18 @@ impl HistoryPersistence for ControlledHistory {
 }
 
 struct GatedCollector {
+    provider: Provider,
     ready: Arc<Notify>,
 }
 
 impl Collector for GatedCollector {
     fn provider(&self) -> Provider {
-        Provider::Claude
+        self.provider
     }
     fn collect(&self) -> Pin<Box<dyn Future<Output = CollectionOutcome> + Send + '_>> {
         Box::pin(async {
             self.ready.notified().await;
-            success(Provider::Claude, OffsetDateTime::now_utc(), None)
+            success(self.provider, OffsetDateTime::now_utc(), None)
         })
     }
 }
@@ -207,6 +209,7 @@ fn success(
             },
             is_cached: false,
             revision: 999,
+            groups: None,
         },
     }
 }
@@ -226,6 +229,151 @@ async fn settle() {
     for _ in 0..5 {
         tokio::task::yield_now().await;
     }
+}
+
+#[test]
+fn antigravity_schedule_refreshes_group_changes_only_while_selected() {
+    use super::service::antigravity_schedule;
+    use crate::store::Settings;
+
+    let unselected = Settings::default();
+    let selected = Settings {
+        selected_providers: vec![Provider::Claude, Provider::Antigravity],
+        ..unselected.clone()
+    };
+    let new_group = Some("Gemini Models".into());
+    let selected_group = Settings {
+        antigravity_group: new_group.clone(),
+        ..selected.clone()
+    };
+    let unselected_group = Settings {
+        antigravity_group: new_group,
+        ..unselected.clone()
+    };
+    assert_eq!(
+        antigravity_schedule(&unselected, &selected_group),
+        (true, false)
+    );
+    assert_eq!(
+        antigravity_schedule(&selected, &selected_group),
+        (true, true)
+    );
+    assert_eq!(
+        antigravity_schedule(&selected_group, &selected_group),
+        (true, false)
+    );
+    assert_eq!(
+        antigravity_schedule(&selected, &unselected_group),
+        (false, false)
+    );
+    assert_eq!(
+        antigravity_schedule(&unselected, &unselected_group),
+        (false, false)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn unselected_antigravity_only_collects_on_manual_refresh() {
+    let (collector, calls) =
+        FakeCollector::new(Provider::Antigravity, vec![CollectionOutcome::NoQuota]);
+    let handle = RefreshHandle::spawn_with_auto(collector, config(), false);
+    settle().await;
+    handle.trigger(RefreshReason::Focus).await.unwrap();
+    settle().await;
+    for _ in 0..3 {
+        time::advance(config().poll_interval).await;
+        settle().await;
+    }
+    assert_eq!(*calls.lock().unwrap(), 0);
+
+    handle.trigger(RefreshReason::Manual).await.unwrap();
+    settle().await;
+    time::advance(config().debounce).await;
+    settle().await;
+    assert_eq!(*calls.lock().unwrap(), 1);
+    assert_eq!(
+        handle.current().unavailable_reason,
+        Some(UnavailableReason::NoQuota)
+    );
+
+    time::advance(config().backoff_cap).await;
+    settle().await;
+    assert_eq!(*calls.lock().unwrap(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn selecting_antigravity_starts_polling_and_deselecting_stops_it() {
+    let (collector, calls) = FakeCollector::new(
+        Provider::Antigravity,
+        (0..3)
+            .map(|_| success(Provider::Antigravity, OffsetDateTime::now_utc(), None))
+            .collect(),
+    );
+    let handle = RefreshHandle::spawn_with_auto(collector, config(), false);
+    handle.set_auto_refresh(true, false);
+    settle().await;
+    assert_eq!(*calls.lock().unwrap(), 1);
+    time::advance(config().poll_interval).await;
+    settle().await;
+    assert_eq!(*calls.lock().unwrap(), 2);
+    handle.set_auto_refresh(true, true);
+    settle().await;
+    assert_eq!(*calls.lock().unwrap(), 3);
+    handle.set_auto_refresh(false, false);
+    time::advance(config().poll_interval).await;
+    settle().await;
+    assert_eq!(*calls.lock().unwrap(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn deselection_discards_a_poll_queued_behind_an_in_flight_collection() {
+    let ready = Arc::new(Notify::new());
+    let collector = Arc::new(GatedCollector {
+        provider: Provider::Antigravity,
+        ready: ready.clone(),
+    });
+    let deselect = Arc::new(Mutex::new(None::<RefreshHandle>));
+    let deselect_on_failure = Arc::clone(&deselect);
+    let persistence = RefreshPersistence::with_diagnostics(
+        Arc::new(FailOnceSnapshots::default()),
+        Arc::new(ControlledHistory::default()),
+        Arc::new(move |_| {
+            if let Some(handle) = deselect_on_failure.lock().unwrap().take() {
+                handle.set_auto_refresh(false, false);
+            }
+        }),
+    );
+    let handle =
+        RefreshHandle::spawn_persistent_with_auto(collector, config(), persistence, true).unwrap();
+    *deselect.lock().unwrap() = Some(handle.clone());
+    settle().await;
+    time::advance(config().poll_interval).await;
+    settle().await;
+    ready.notify_one();
+    settle().await;
+    assert_eq!(handle.current().revision, 1);
+
+    ready.notify_one();
+    settle().await;
+    assert_eq!(handle.current().revision, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn antigravity_does_not_repoll_when_a_fresh_response_has_a_past_reset() {
+    let now = OffsetDateTime::now_utc();
+    let (collector, calls) = FakeCollector::new(
+        Provider::Antigravity,
+        vec![success(
+            Provider::Antigravity,
+            now,
+            Some(now - TimeDuration::minutes(1)),
+        )],
+    );
+    let _handle = RefreshHandle::spawn_with_auto(collector, config(), true);
+    settle().await;
+    time::advance(Duration::from_secs(1)).await;
+    settle().await;
+    assert_eq!(*calls.lock().unwrap(), 1);
 }
 
 #[cfg(feature = "tauri-ipc")]
@@ -533,6 +681,7 @@ async fn publishes_watch_state_before_attempting_persistence() {
     let snapshots = Arc::new(PublicationProbeSnapshots::default());
     let handle = RefreshHandle::spawn_persistent(
         Arc::new(GatedCollector {
+            provider: Provider::Claude,
             ready: ready.clone(),
         }),
         config(),

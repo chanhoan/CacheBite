@@ -206,6 +206,16 @@
         wire.unavailable_reason,
         wire.failure_class,
       );
+    if (
+      wire.unavailable_reason === 'no_quota' ||
+      (wire.unavailable_reason === 'not_installed' &&
+        !wire.snapshot &&
+        !wire.reset_pending)
+    )
+      return providersStore.applyStatus(wire.provider, {
+        kind: 'cli_missing',
+        revision: wire.revision,
+      });
     if (wire.reset_pending) {
       if (wire.snapshot)
         providersStore.apply(
@@ -231,11 +241,6 @@
     if (wire.unavailable_reason === 'not_signed_in')
       return providersStore.applyStatus(wire.provider, {
         kind: 'credentials_missing',
-        revision: wire.revision,
-      });
-    if (wire.unavailable_reason === 'not_installed')
-      return providersStore.applyStatus(wire.provider, {
-        kind: 'cli_missing',
         revision: wire.revision,
       });
     return providersStore.applyStatus(wire.provider, {

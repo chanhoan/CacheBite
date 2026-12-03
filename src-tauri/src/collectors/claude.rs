@@ -191,6 +191,7 @@ pub fn parse_usage(
         source: Source::OauthApi,
         is_cached: false,
         revision: 0,
+        groups: None,
     })
 }
 

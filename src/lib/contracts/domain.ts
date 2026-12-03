@@ -44,7 +44,7 @@ export type FailureClass =
   | 'internal'
   | 'cli_incompatible';
 export type Source = 'oauth_api' | 'cli_rpc';
-export type UnavailableReason = 'not_installed' | 'not_signed_in';
+export type UnavailableReason = 'not_installed' | 'not_signed_in' | 'no_quota';
 
 export interface UsageWindow {
   readonly usedPercent: number;
@@ -61,6 +61,7 @@ export interface ProviderUiSnapshot {
   readonly source: Source;
   readonly isCached: boolean;
   readonly revision: number;
+  readonly groups: readonly string[] | null;
   readonly failureClass: FailureClass | null;
   readonly unavailableReason: UnavailableReason | null;
 }

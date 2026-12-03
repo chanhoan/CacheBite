@@ -26,19 +26,25 @@
         ],
   );
 
-  // The <select> only ever holds the two option values below, but its DOM type
-  // is plain string. Narrow at the boundary rather than trusting the markup.
+  // Only Claude and Codex have primary-provider panel columns in this phase.
   /** @param {string} value @returns {import('../contracts/domain').Provider} */
   const asProvider = (value) => (value === 'codex' ? 'codex' : 'claude');
 
-  /** The providers these two selects offer; Antigravity has no collector yet. */
-  const RING_PROVIDERS = /** @type {const} */ (['claude', 'codex']);
+  const RING_PROVIDERS = /** @type {const} */ ([
+    'claude',
+    'codex',
+    'antigravity',
+  ]);
 
   const first = $derived(settings.selectedProviders[0]);
 
   /** @param {string} value @returns {import('../contracts/domain').ProviderSelection} */
-  const withSecond = (value) =>
-    value === 'none' ? [first] : [first, asProvider(value)];
+  const withSecond = (value) => {
+    const second = RING_PROVIDERS.find(
+      (provider) => provider === value && provider !== first,
+    );
+    return second ? [first, second] : [first];
+  };
 
   /** @param {string} value @returns {import('../state/theme').ThemePreference} */
   const asTheme = (value) =>

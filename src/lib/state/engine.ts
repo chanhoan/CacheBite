@@ -191,15 +191,15 @@ export function applyProviderUpdate(
     // it is absent does a previously observed blocking status apply.
     const lastFailure = update.failureClass ?? state.lastFailure;
     const degraded =
-      update.unavailableReason === 'not_signed_in' ||
-      state.status === 'auth_required'
+      update.unavailableReason === 'not_signed_in'
         ? 'auth_required'
-        : update.unavailableReason === 'not_installed' ||
-            state.status === 'unavailable'
+        : update.unavailableReason !== null
           ? 'unavailable'
-          : lastFailure === 'network'
-            ? 'offline'
-            : 'error';
+          : state.status === 'auth_required' || state.status === 'unavailable'
+            ? state.status
+            : lastFailure === 'network'
+              ? 'offline'
+              : 'error';
     return {
       state: {
         ...state,

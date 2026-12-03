@@ -74,7 +74,7 @@ CacheBite를 v2로 리워크한다. ① provider 모델을 Claude·Codex·Antigr
 
 | Priority | Capability | Rationale |
 |----------|------------|-----------|
-| Must | Antigravity 수집기 (`agy -p /usage --output-format json`) | v2의 출발점 |
+| Must | Antigravity 수집기 (`agy usage --json`) | v2의 출발점 |
 | Must | Antigravity 모델 그룹 선택: provider 선택 화면에서 그룹을 고르면 오버레이와 패널 모두 그 그룹을 표시 | 그룹 × (5h, weekly)를 기존 session/weekly 구조에 매핑 |
 | Must | provider 1~3개 선택 + 순서 변경 | 주/부 구조를 대체 |
 | Must | 개수(1/2/3)별 전용 레이아웃(오버레이, 패널) | 제품 오너 요구: "선택한 개수에 따라 디자인이 다 달라져야 함" |
@@ -104,7 +104,7 @@ CacheBite를 v2로 리워크한다. ① provider 모델을 Claude·Codex·Antigr
 - `domain::Provider`에 `Antigravity`를 추가한다. 현재 `Provider::Codex` 참조가 32곳이고, 렌더러에는 `secondaryProvider`가 있다. 2개를 가정한 코드는 전부 "선택된 provider 목록"을 기준으로 바꾼다.
 - Antigravity의 그룹 버킷(`5h`, `weekly`)은 기존 `ProviderUsageSnapshot.session/weekly`에 매핑한다. 선택한 그룹 하나만 snapshot이 된다. 그룹 목록은 settings 선택기용으로 따로 노출하며, 그룹 이름만 넘기고 계정 식별자는 넘기지 않는다(프라이버시 계약).
 - `agy`의 epoch 0 reset은 "미사용"을 뜻하므로 `null`로 바꾼다. API key 로그인은 unavailable(no quota)로 처리한다. timeout은 18초, 출력 상한은 1 MiB(`MAX_RESPONSE_BYTES`)다. 둘 다 Paseo 구현과 같은 기준이다.
-- 갱신: 기존 actor와 같이 15분 polling(`refresh/actor.rs:143`)에 수동 갱신을 더한다. 제품 오너가 결정했다.
+- 갱신: 기존 actor의 15분 주기와 수동 갱신을 사용한다. Antigravity 자동 조회는 `selected_providers`에 포함된 동안만 실행한다.
 - settings v7: `selected_providers: Vec<Provider>`(1~3개, 순서 유지, 중복 금지), `antigravity_group: Option<String>`, `display_as: used|remaining`. `primary_provider`와 `ring_mode`는 제거하고 v6에서 마이그레이션한다.
 - 호스트 리소스: 3개 OS를 지원해야 하므로 `sysinfo` crate를 새 의존성으로 추가한다. 의존성 사다리에서 OS별 API를 3벌 직접 쓰는 것보다 작은 선택이다. CPU/RAM은 2초, 디스크는 30초 주기로 샘플링한다(host-monitor 기준). 70%를 넘으면 경고, 90%를 넘으면 위험으로 표시한다.
 - 새 IPC 명령(호스트 상태 조회)을 추가할 때는 `NativeCommand`, `command_allowed`, `apply_invoke_handler`의 두 분기, `AppGateway`, `fixtureGateway`를 모두 갱신한다(CLAUDE.md 규칙).
@@ -127,9 +127,9 @@ CacheBite를 v2로 리워크한다. ① provider 모델을 Claude·Codex·Antigr
 | # | Phase | Description | Status | Parallel | Depends | PRP Plan |
 |---|-------|-------------|--------|----------|---------|----------|
 | 1 | 도메인·settings 일반화 | `Provider::Antigravity`, settings v7 + v6 마이그레이션, 2-provider 가정 제거(Rust+TS 계약) | complete | with 3, 4 | - | `.claude/PRPs/plans/completed/phase1-domain-settings-generalization.plan.md` (report: `.claude/PRPs/reports/phase1-domain-settings-generalization-report.md`) |
-| 2 | Antigravity 수집기 | `agy` 수집기, 그룹 목록, 15분 actor 등록, fixture | pending | with 3, 4 | 1 | - |
+| 2 | Antigravity 수집기 | `agy` 수집기, 그룹 목록, 15분 actor 등록, fixture | complete | with 3, 4 | 1 | `.claude/PRPs/plans/completed/phase2-antigravity-collector.plan.md` (report: `.claude/PRPs/reports/phase2-antigravity-collector-report.md`) |
 | 3 | 호스트 리소스 수집기 | `sysinfo` 샘플러(2초/30초), 새 IPC 명령, fixture | complete | with 1, 2, 4 | - | `.claude/PRPs/plans/completed/phase3-host-resource-collector.plan.md` (report: `.claude/PRPs/reports/phase3-host-resource-collector-report.md`) |
-| 4 | 디자인 계획 | artifact Claude Design: 1/2/3개 오버레이·패널 레이아웃, 호스트 요약/상세, Settings 선택기, 펫의 비중과 기분 기준 확정 | pending | with 1, 2, 3 | - | - |
+| 4 | 디자인 계획 | artifact Claude Design: 1/2/3개 오버레이·패널 레이아웃, 호스트 요약/상세, Settings 선택기, 펫의 비중과 기분 기준 확정 | in-progress | with 1, 2, 3 | - | `.claude/PRPs/plans/phase4-v2-design-plan.plan.md` |
 | 5 | 디자인 구현 | 렌더러 교체: 개수별 레이아웃, 호스트 UI, Settings(선택, 순서, 그룹, 사용률/남은 비율) | pending | - | 1, 2, 3, 4 | - |
 | 6 | 계약·문서·E2E 마무리 | CLAUDE.md 불변식, `docs/architecture.md`, `docs/ui-contract.md`, 렌더러/네이티브 E2E 1/2/3 변형 | pending | - | 5 | - |
 

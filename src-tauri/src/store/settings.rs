@@ -7,7 +7,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{path_lock, quarantine, write_json_atomically};
-use crate::domain::{is_valid_pet_id, Provider};
+use crate::domain::{is_valid_group_name, is_valid_pet_id, Provider};
 
 const SETTINGS_SCHEMA_VERSION: u32 = 7;
 
@@ -30,7 +30,6 @@ pub enum DisplayAs {
 }
 
 const MAX_SELECTED_PROVIDERS: usize = 3;
-const MAX_ANTIGRAVITY_GROUP_CHARS: usize = 64;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -404,16 +403,15 @@ fn validate(settings: &Settings) -> io::Result<()> {
             "provider selection has duplicates",
         ));
     }
-    if let Some(group) = &settings.antigravity_group {
-        if group.is_empty()
-            || group.chars().count() > MAX_ANTIGRAVITY_GROUP_CHARS
-            || group.chars().any(char::is_control)
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "antigravity group is invalid",
-            ));
-        }
+    if settings
+        .antigravity_group
+        .as_deref()
+        .is_some_and(|group| !is_valid_group_name(group))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "antigravity group is invalid",
+        ));
     }
     if !is_valid_pet_id(&settings.selected_pet_id) {
         return Err(io::Error::new(

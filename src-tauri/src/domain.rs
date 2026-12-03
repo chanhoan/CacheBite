@@ -1,6 +1,15 @@
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
+pub const MAX_PROVIDER_GROUPS: usize = 8;
+pub const MAX_GROUP_NAME_CHARS: usize = 64;
+
+pub fn is_valid_group_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= MAX_GROUP_NAME_CHARS
+        && !name.chars().any(char::is_control)
+}
+
 pub fn is_valid_pet_id(id: &str) -> bool {
     let bytes = id.as_bytes();
     !bytes.is_empty()
@@ -43,6 +52,7 @@ pub enum FailureClass {
 pub enum UnavailableReason {
     NotInstalled,
     NotSignedIn,
+    NoQuota,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -101,6 +111,8 @@ pub struct ProviderUsageSnapshot {
     pub source: Source,
     pub is_cached: bool,
     pub revision: u64,
+    #[serde(default)]
+    pub groups: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -110,6 +122,7 @@ pub enum CollectionOutcome {
     Failed { class: FailureClass },
     CredentialsMissing,
     CliMissing,
+    NoQuota,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

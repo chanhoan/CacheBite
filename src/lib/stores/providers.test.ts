@@ -15,6 +15,7 @@ const snapshot = (
   capturedAt: '2026-07-16T12:00:00Z',
   source: provider === 'claude' ? 'oauth_api' : 'cli_rpc',
   isCached: false,
+  groups: null,
   failureClass: null,
   unavailableReason: null,
 });

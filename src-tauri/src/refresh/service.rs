@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use super::{ProviderState, RefreshHandle, RefreshReason};
-use crate::domain::Provider;
+use crate::{domain::Provider, store::Settings};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct ProviderStates {
@@ -16,6 +16,15 @@ pub struct RefreshService {
     claude: RefreshHandle,
     codex: RefreshHandle,
     antigravity: RefreshHandle,
+}
+
+pub(crate) fn antigravity_schedule(previous: &Settings, next: &Settings) -> (bool, bool) {
+    let selected =
+        |settings: &Settings| settings.selected_providers.contains(&Provider::Antigravity);
+    let auto = selected(next);
+    let refresh_now =
+        auto && selected(previous) && previous.antigravity_group != next.antigravity_group;
+    (auto, refresh_now)
 }
 
 impl RefreshService {
@@ -46,6 +55,11 @@ impl RefreshService {
         }
         .trigger(RefreshReason::Manual)
         .await
+    }
+
+    pub(crate) fn apply_antigravity_schedule(&self, previous: &Settings, next: &Settings) {
+        let (auto, refresh_now) = antigravity_schedule(previous, next);
+        self.antigravity.set_auto_refresh(auto, refresh_now);
     }
 
     pub async fn focus_or_resume(&self, reason: RefreshReason) -> Result<(), &'static str> {

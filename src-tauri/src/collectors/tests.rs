@@ -797,6 +797,7 @@ fn fallback_success(provider: Provider) -> CollectionOutcome {
             },
             is_cached: false,
             revision: 0,
+            groups: None,
         },
     }
 }

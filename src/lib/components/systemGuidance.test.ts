@@ -16,6 +16,12 @@ describe('systemGuidance', () => {
     expect(systemGuidance('unavailable', provider)).toBe(expected);
   });
 
+  it('explains why Antigravity may have no subscription quota', () => {
+    expect(systemGuidance('unavailable', 'antigravity')).toBe(
+      'Antigravity CLI not installed, or this sign-in has no subscription quota',
+    );
+  });
+
   it.each(['claude' as const, 'codex' as const])(
     'gives provider-independent transport guidance for %s',
     (provider) => {

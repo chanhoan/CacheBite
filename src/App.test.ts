@@ -16,7 +16,7 @@ import type { NotificationAdapter } from './lib/interaction/notificationPolicy';
 import { OVERLAY_BOUNDS_FACTOR } from './lib/components/orbitPath';
 
 const active = (
-  provider: 'claude' | 'codex',
+  provider: ProviderBackendStateWire['provider'],
   revision = 1,
   usedPercent = provider === 'claude' ? 91 : 20,
 ): ProviderBackendStateWire => ({
@@ -42,7 +42,7 @@ const active = (
   reset_pending: false,
 });
 
-// Antigravity has no collector yet: native always reports its CLI missing.
+// The default fixture leaves Antigravity disconnected.
 const missingAntigravity: ProviderBackendStateWire = {
   provider: 'antigravity',
   revision: 1,
@@ -1285,6 +1285,21 @@ describe('ring mode wiring', () => {
         .querySelector('[data-testid="satellite-readout"]')
         ?.textContent?.trim(),
     ).toBe('20');
+  });
+
+  it('marks Antigravity unavailable when a no-quota response retains its snapshot', async () => {
+    const { gateway, emit } = fixture();
+    await doubleRing(gateway, { selectedProviders: ['claude', 'antigravity'] });
+    render(App, { props: { gateway, notificationAdapter: notifications } });
+    await screen.findByLabelText('CacheBite pet status');
+
+    const antigravity = active('antigravity', 2, 25);
+    emit(antigravity);
+    await screen.findByLabelText('Antigravity usage: 5-hour 25%, Weekly 40%');
+
+    emit({ ...antigravity, revision: 3, unavailable_reason: 'no_quota' });
+    await screen.findByLabelText('Provider unavailable');
+    expect(screen.queryByTestId('satellite-readout')).toBeNull();
   });
 
   it('keeps the walker on the primary and follows a primary change', async () => {

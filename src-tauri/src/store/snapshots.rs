@@ -7,7 +7,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{path_lock, quarantine, write_json_atomically};
-use crate::domain::{FailureClass, Provider, ProviderUsageSnapshot};
+use crate::domain::{
+    is_valid_group_name, FailureClass, Provider, ProviderUsageSnapshot, MAX_PROVIDER_GROUPS,
+};
 
 const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
 
@@ -18,6 +20,7 @@ pub enum OutcomeMetadata {
     Failed { class: FailureClass },
     CredentialsMissing,
     CliMissing,
+    NoQuota,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -213,6 +216,20 @@ fn validate_store(store: &SnapshotStore) -> io::Result<()> {
 }
 
 fn validate_record(record: &ProviderRecord) -> io::Result<()> {
+    if record
+        .latest
+        .as_ref()
+        .and_then(|snapshot| snapshot.groups.as_ref())
+        .is_some_and(|groups| {
+            groups.len() > MAX_PROVIDER_GROUPS
+                || groups.iter().any(|name| !is_valid_group_name(name))
+        })
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "snapshot groups invalid",
+        ));
+    }
     match (&record.last_outcome, &record.latest) {
         (OutcomeMetadata::Success, Some(snapshot)) => {
             if snapshot.provider != record.provider || snapshot.revision != record.revision {
@@ -266,7 +283,7 @@ fn validate_json_schema(value: &serde_json::Value, legacy: bool) -> io::Result<(
             let outcome = &record["last_outcome"];
             match outcome.get("kind").and_then(serde_json::Value::as_str) {
                 Some("failed") => validate_keys(outcome, &["kind", "class"])?,
-                Some("success" | "credentials_missing" | "cli_missing") => {
+                Some("success" | "credentials_missing" | "cli_missing" | "no_quota") => {
                     validate_keys(outcome, &["kind"])?;
                 }
                 _ => {
@@ -288,6 +305,7 @@ fn validate_json_schema(value: &serde_json::Value, legacy: bool) -> io::Result<(
                         "source",
                         "is_cached",
                         "revision",
+                        "groups",
                     ],
                 )?;
                 for window in ["session", "weekly"] {

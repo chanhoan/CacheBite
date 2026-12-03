@@ -78,11 +78,19 @@ describe('SettingsPanel', () => {
     expect([...second.options].map((option) => option.value)).toEqual([
       'none',
       'codex',
+      'antigravity',
     ]);
-    await fireEvent.change(second, { target: { value: 'codex' } });
+    const primary = screen.getByLabelText(
+      'Primary provider',
+    ) as HTMLSelectElement;
+    expect([...primary.options].map((option) => option.value)).toEqual([
+      'claude',
+      'codex',
+    ]);
+    await fireEvent.change(second, { target: { value: 'antigravity' } });
 
     expect(onChange).toHaveBeenCalledWith(
-      expect.objectContaining({ selectedProviders: ['claude', 'codex'] }),
+      expect.objectContaining({ selectedProviders: ['claude', 'antigravity'] }),
     );
   });
 

@@ -132,9 +132,12 @@ pub fn run() {
             app.manage(window::HideShowHotkeyCapability(register_default_hotkey(
                 app.handle(),
             )));
-            if let Ok(settings) = settings_repository.load() {
+            let antigravity_auto = settings_repository.load().ok().is_some_and(|settings| {
                 restore_window_positions(app, &settings);
-            }
+                settings
+                    .selected_providers
+                    .contains(&domain::Provider::Antigravity)
+            });
             let fixture_mode = std::env::var_os("CACHEBITE_E2E_FIXTURES").is_some();
             let collector_mode = refresh::ipc::CollectorModeDto::for_fixture_gate(fixture_mode);
             let mut environment = BTreeMap::new();
@@ -170,15 +173,12 @@ pub fn run() {
                 .and_then(collectors::codex::CodexCollector::new);
                 production_collectors(broker, native_codex)?
             };
-            // Phase 2 replaces the production arm with the real `agy` collector.
             let antigravity: Arc<dyn collectors::Collector> = if fixture_mode {
                 Arc::new(collectors::UnavailableFixtureCollector(
                     domain::Provider::Antigravity,
                 ))
             } else {
-                Arc::new(collectors::MissingCliCollector(
-                    domain::Provider::Antigravity,
-                ))
+                antigravity_collector(&app_data)
             };
             let snapshots = Arc::new(store::SnapshotRepository::new(&app_data));
             let history = Arc::new(store::HistoryRepository::new(&app_data));
@@ -194,10 +194,11 @@ pub fn run() {
                     refresh::SchedulerConfig::default(),
                     persistence.clone(),
                 )?,
-                refresh::RefreshHandle::spawn_persistent(
+                refresh::RefreshHandle::spawn_persistent_with_auto(
                     antigravity,
                     refresh::SchedulerConfig::default(),
                     persistence,
+                    antigravity_auto,
                 )?,
             );
             refresh::ipc::emit_provider_states(app.handle(), &service);
@@ -244,6 +245,32 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("failed to run CacheBite");
+}
+
+fn antigravity_collector(app_data: &Path) -> std::sync::Arc<dyn collectors::Collector> {
+    use collectors::{
+        antigravity::AntigravityCollector, codex::resolve_cli_executable, CollectorError,
+        MissingCliCollector,
+    };
+    use std::sync::Arc;
+
+    let settings = store::SettingsRepository::new(app_data);
+    std::env::var_os("PATH")
+        .ok_or(CollectorError::CliMissing)
+        .and_then(|path| resolve_cli_executable(&path, "agy"))
+        .and_then(|executable| {
+            AntigravityCollector::new(
+                executable,
+                Box::new(move || {
+                    settings
+                        .load()
+                        .ok()
+                        .and_then(|settings| settings.antigravity_group)
+                }),
+            )
+        })
+        .map(|collector| Arc::new(collector) as Arc<dyn collectors::Collector>)
+        .unwrap_or_else(|_| Arc::new(MissingCliCollector(domain::Provider::Antigravity)))
 }
 
 type CollectorPair = (

@@ -51,6 +51,50 @@ fn snapshot(provider: Provider, revision: u64) -> ProviderUsageSnapshot {
         },
         is_cached: false,
         revision,
+        groups: None,
+    }
+}
+
+#[test]
+fn antigravity_groups_and_no_quota_round_trip() {
+    let dir = TempDir::new().unwrap();
+    let repository = SnapshotRepository::new(dir.path());
+    let sample = ProviderUsageSnapshot {
+        groups: Some(vec!["Gemini Models".into()]),
+        ..snapshot(Provider::Antigravity, 1)
+    };
+    repository
+        .save_provider(ProviderRecord::success(sample.clone()))
+        .unwrap();
+    repository
+        .save_provider(ProviderRecord {
+            provider: Provider::Antigravity,
+            latest: None,
+            last_outcome: OutcomeMetadata::NoQuota,
+            revision: 2,
+        })
+        .unwrap();
+    let loaded = repository.load().unwrap().antigravity.unwrap();
+    assert_eq!(loaded.latest, Some(sample));
+    assert_eq!(loaded.last_outcome, OutcomeMetadata::NoQuota);
+}
+
+#[test]
+fn snapshot_rejects_invalid_group_lists() {
+    let dir = TempDir::new().unwrap();
+    let repository = SnapshotRepository::new(dir.path());
+    for groups in [vec!["bad\nname".into()], vec!["Gemini".into(); 9]] {
+        let sample = ProviderUsageSnapshot {
+            groups: Some(groups),
+            ..snapshot(Provider::Antigravity, 1)
+        };
+        assert_eq!(
+            repository
+                .save_provider(ProviderRecord::success(sample))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidData
+        );
     }
 }
 

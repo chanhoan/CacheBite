@@ -23,6 +23,7 @@ export interface ProviderUiSnapshotWire {
   readonly source: Source;
   readonly is_cached: boolean;
   readonly revision: number;
+  readonly groups?: readonly string[] | null;
   readonly failure_class: FailureClass | null;
   readonly unavailable_reason: UnavailableReason | null;
 }
@@ -47,6 +48,7 @@ export function fromProviderUiSnapshotWire(
     source: wire.source,
     isCached: wire.is_cached,
     revision: wire.revision,
+    groups: wire.groups ?? null,
     failureClass: wire.failure_class,
     unavailableReason: wire.unavailable_reason,
   };
