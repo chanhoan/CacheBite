@@ -156,24 +156,10 @@ describe('typed Tauri gateway', () => {
     expect(calls[1]?.[1]).not.toHaveProperty('settings.hide_show_hotkey');
   });
 
-  it('maps bounded history and delegates narrow commands', async () => {
+  it('delegates narrow commands', async () => {
     const invoked = vi.fn();
     mockIPC((command, args) => {
       invoked(command, args);
-      if (command === 'get_history')
-        return {
-          claude: {
-            samples: [
-              {
-                captured_at: '2026-07-17T00:00:00Z',
-                session: { used_percent: 90, starts_new_segment: true },
-                weekly: null,
-              },
-            ],
-          },
-          codex: { samples: [] },
-          antigravity: { samples: [] },
-        };
       if (command === 'get_collector_mode')
         return { claude: 'fixture', codex: 'fixture' };
       if (command === 'get_provider_states') return { claude: {}, codex: {} };
@@ -191,10 +177,6 @@ describe('typed Tauri gateway', () => {
           asset_base_url: 'asset://localhost/pets/pet/',
         };
       return null;
-    });
-    expect((await tauriGateway.getHistory()).claude[0]).toMatchObject({
-      capturedAt: '2026-07-17T00:00:00Z',
-      session: { usedPercent: 90, startsNewSegment: true },
     });
     expect(await tauriGateway.getCollectorMode()).toEqual({
       claude: 'fixture',

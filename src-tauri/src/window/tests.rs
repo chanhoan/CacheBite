@@ -439,7 +439,6 @@ fn native_commands_are_authorized_by_window_label() {
     assert!(command_allowed("panel", NativeCommand::GetHostMetrics));
     assert!(!command_allowed("unknown", NativeCommand::GetHostMetrics));
     assert!(command_allowed("overlay", NativeCommand::GetSettings));
-    assert!(!command_allowed("overlay", NativeCommand::GetHistory));
     assert!(command_allowed("overlay", NativeCommand::GetPetPackage));
     // Bite's gestures, footprint and tray mirror belong to the overlay alone.
     for command in [

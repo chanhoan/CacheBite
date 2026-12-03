@@ -1,6 +1,5 @@
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -10,8 +9,8 @@ use super::{ProviderState, RefreshService};
 use crate::{
     domain::{FailureClass, Provider, ProviderUsageSnapshot, UnavailableReason},
     store::{
-        DesktopStyle, HistoryRepository, HistoryStore, LogicalPosition, PetPackage,
-        PetPackageRepository, Settings, SettingsRepository,
+        DesktopStyle, LogicalPosition, PetPackage, PetPackageRepository, Settings,
+        SettingsRepository,
     },
     window::{
         command_allowed, panel_toggle, CapabilityDiagnostic, HideShowHotkeyCapability,
@@ -252,17 +251,6 @@ pub fn get_settings(
     repository: State<'_, SettingsRepository>,
 ) -> Result<Settings, IpcError> {
     authorize(&window, NativeCommand::GetSettings)?;
-    repository
-        .load()
-        .map_err(|_| IpcError::PersistenceUnavailable)
-}
-
-#[tauri::command]
-pub fn get_history(
-    window: tauri::WebviewWindow,
-    repository: State<'_, Arc<HistoryRepository>>,
-) -> Result<HistoryStore, IpcError> {
-    authorize(&window, NativeCommand::GetHistory)?;
     repository
         .load()
         .map_err(|_| IpcError::PersistenceUnavailable)

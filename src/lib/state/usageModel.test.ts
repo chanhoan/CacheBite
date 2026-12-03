@@ -202,6 +202,7 @@ describe('Compact copy', () => {
   it('shows the tightest share left, its window and its reset', () => {
     expect(capsuleCopy(rows, 'remaining', 'normal', null, NOW)).toEqual({
       value: '19%',
+      spinner: false,
       dimmed: false,
       valueLevel: 'warn',
       title: 'Claude · weekly',
@@ -216,6 +217,7 @@ describe('Compact copy', () => {
       capsuleCopy(rows, 'remaining', 'refreshing', null, NOW),
     ).toMatchObject({
       value: null,
+      spinner: true,
       title: 'Refreshing…',
       sub: 'Reading 3 providers',
     });
@@ -239,8 +241,69 @@ describe('Compact copy', () => {
     });
     expect(capsuleCopy([], 'remaining', 'normal', null, NOW)).toMatchObject({
       value: null,
+      spinner: true,
       title: 'Checking…',
     });
+  });
+
+  it('names the first provider when no provider has numbers (E2)', () => {
+    const signedOut = buildRows(
+      {
+        claude: withoutData('claude', 'auth_required'),
+        codex: withoutData('codex', 'auth_required'),
+        antigravity: withoutData('antigravity', 'unavailable', 'no_quota'),
+      },
+      ALL,
+      'remaining',
+      null,
+      NOW,
+    );
+    expect(
+      capsuleCopy(signedOut, 'remaining', 'normal', null, NOW),
+    ).toMatchObject({
+      value: null,
+      spinner: false,
+      title: 'Claude · Sign in needed',
+      sub: 'Open for details',
+      aria: 'Claude · Sign in needed',
+    });
+    expect(cardCopy(signedOut).title).toBe('Claude · Sign in needed');
+    expect(
+      capsuleCopy(signedOut, 'remaining', 'refreshing', null, NOW).spinner,
+    ).toBe(true);
+
+    const noQuotaFirst = buildRows(
+      {
+        claude: withoutData('claude', 'auth_required'),
+        codex: withoutData('codex', 'auth_required'),
+        antigravity: withoutData('antigravity', 'unavailable', 'no_quota'),
+      },
+      ['antigravity', 'claude'],
+      'remaining',
+      null,
+      NOW,
+    );
+    expect(
+      capsuleCopy(noQuotaFirst, 'remaining', 'normal', null, NOW).title,
+    ).toBe('Antigravity · No quota for this sign-in');
+  });
+
+  it('keeps checking while any provider is still loading', () => {
+    const firstRun = buildRows(
+      {
+        claude: withoutData('claude', 'loading'),
+        codex: withoutData('codex', 'auth_required'),
+        antigravity: withoutData('antigravity', 'loading'),
+      },
+      ALL,
+      'remaining',
+      null,
+      NOW,
+    );
+    expect(
+      capsuleCopy(firstRun, 'remaining', 'normal', null, NOW),
+    ).toMatchObject({ spinner: true, title: 'Checking…' });
+    expect(cardCopy(firstRun).title).toBe('Plenty left');
   });
 
   it('titles the card by the tightest limit and notes each state', () => {

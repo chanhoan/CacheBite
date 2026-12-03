@@ -174,7 +174,6 @@ const fixture = (settings: Partial<AppSettings> = {}) => {
       hide_show_hotkey: { status: 'available' as const },
     })),
     updateSettings: vi.fn(async (next) => next),
-    getHistory: vi.fn(async () => ({ claude: [], codex: [], antigravity: [] })),
     refreshProvider: vi.fn(async () => undefined),
     startDragging: vi.fn(async () => undefined),
     listenPositionMoved: vi.fn(async () => () => undefined),
@@ -255,7 +254,6 @@ describe('overlay window', () => {
         .getAttribute('data-collector-mode-claude'),
     ).toBe('fixture');
     expect(gateway.updateSettings).not.toHaveBeenCalled();
-    expect(gateway.getHistory).not.toHaveBeenCalled();
     await waitFor(() => expect(gateway.getHostMetrics).toHaveBeenCalled());
   });
 
@@ -396,6 +394,22 @@ describe('overlay window', () => {
         'idle',
       ),
     );
+  });
+
+  it('names the first provider instead of checking when none can be read', async () => {
+    const { gateway } = fixture();
+    vi.mocked(gateway.getProviderStates).mockResolvedValue({
+      claude: noSnapshot('claude', 'not_signed_in'),
+      codex: noSnapshot('codex', 'not_signed_in'),
+      antigravity: noSnapshot('antigravity', 'not_installed'),
+    });
+    renderApp(gateway);
+    expect(
+      await screen.findByRole('group', { name: 'Claude · Sign in needed' }),
+    ).toBeTruthy();
+    expect(screen.getByText('Open for details')).toBeTruthy();
+    expect(screen.queryByText('Checking…')).toBeNull();
+    expect(document.querySelector('.capsule .spinner')).toBeNull();
   });
 
   it('dims the capsule number and drops the walking room when the card opens', async () => {
@@ -632,21 +646,36 @@ describe('startup and listeners', () => {
     window.history.replaceState({}, '', '/');
   });
 
-  it('renders a retry action when startup fails and recovers on retry', async () => {
+  it('retries a startup read rejected while native setup is still running', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const { gateway } = fixture();
     vi.mocked(gateway.getProviderStates)
-      .mockRejectedValueOnce(new Error('native startup failed'))
-      .mockResolvedValueOnce({
-        claude: active('claude'),
-        codex: active('codex'),
-        antigravity: noSnapshot('antigravity', 'not_installed'),
-      });
+      .mockRejectedValueOnce(new Error('state not managed yet'))
+      .mockRejectedValueOnce(new Error('state not managed yet'));
     renderApp(gateway);
 
+    await vi.advanceTimersByTimeAsync(700);
+    expect(await capsule()).toBeTruthy();
+    expect(screen.queryByText('CacheBite could not start')).toBeNull();
+    expect(gateway.getProviderStates).toHaveBeenCalledTimes(3);
+    vi.useRealTimers();
+  });
+
+  it('renders a retry action when startup keeps failing and recovers on retry', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { gateway } = fixture();
+    const states = vi.mocked(gateway.getProviderStates);
+    const working = states.getMockImplementation();
+    states.mockRejectedValue(new Error('native startup failed'));
+    renderApp(gateway);
+
+    await vi.advanceTimersByTimeAsync(10 * 300 + 100);
     expect(await screen.findByText('CacheBite could not start')).toBeTruthy();
+    expect(states).toHaveBeenCalledTimes(11);
+    vi.useRealTimers();
+    if (working) states.mockImplementation(working);
     await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await capsule()).toBeTruthy();
-    expect(gateway.getProviderStates).toHaveBeenCalledTimes(2);
   });
 
   it('becomes ready even when a listener never resolves', async () => {

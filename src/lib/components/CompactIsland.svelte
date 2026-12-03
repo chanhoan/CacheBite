@@ -157,10 +157,10 @@
     </section>
   {:else}
     <div class="capsule glass" role="group" aria-label={capsule.aria}>
-      {#if capsule.value === null}
+      {#if capsule.spinner}
         <span class="spinner" class:spinning={!reducedMotion} aria-hidden="true"
         ></span>
-      {:else}
+      {:else if capsule.value !== null}
         <span
           class="num head-value"
           class:dimmed={capsule.dimmed}

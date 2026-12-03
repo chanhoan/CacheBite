@@ -249,8 +249,10 @@ const errorNote = (row: UsageRow): string | null =>
 // ---------------------------------------------------------------- Compact ---
 
 export interface CapsuleCopy {
-  /** `null` while the spinner stands in for the number. */
+  /** `null` when there is no number: a spinner or a no-data note instead. */
   readonly value: string | null;
+  /** Only while refreshing or checking; a no-data note has no spinner. */
+  readonly spinner: boolean;
   /** States table: "Stale / offline → number dimmed". */
   readonly dimmed: boolean;
   readonly valueLevel: Level;
@@ -258,6 +260,22 @@ export interface CapsuleCopy {
   readonly sub: string | null;
   readonly aria: string;
 }
+
+/** One short word per no-data state, for the capsule and card title (E2). */
+const SHORT_STATE: Partial<Record<RowStatus, string>> = {
+  auth: 'Sign in needed',
+  no_quota: 'No quota for this sign-in',
+  offline: 'Offline',
+  error: 'Could not fetch usage',
+};
+
+/** "Claude · Sign in needed" when no provider has numbers and none is loading. */
+const noDataTitle = (rows: readonly UsageRow[]): string | null => {
+  if (rows.some((row) => row.status === 'loading')) return null;
+  const first = rows[0];
+  const word = first ? SHORT_STATE[first.status] : undefined;
+  return first && word ? `${first.name} · ${word}` : null;
+};
 
 /** The Compact capsule at rest (Island `headValue`/`headTitle`/`headSub`). */
 export function capsuleCopy(
@@ -277,6 +295,7 @@ export function capsuleCopy(
   if (state === 'refreshing')
     return {
       value: null,
+      spinner: true,
       dimmed: false,
       valueLevel: 'ok',
       title: 'Refreshing…',
@@ -286,25 +305,40 @@ export function capsuleCopy(
   if (state === 'reset' && reset)
     return {
       value: '100%',
+      spinner: false,
       dimmed: false,
       valueLevel: 'ok',
       title: `${PROVIDER_NAME[reset.provider]} ${windowName(reset.window)} reset`,
       sub: 'full again · just now',
       aria,
     };
-  if (!top)
-    return {
-      value: null,
-      dimmed: false,
-      valueLevel: 'ok',
-      title: 'Checking…',
-      sub: null,
-      aria,
-    };
+  if (!top) {
+    const title = noDataTitle(rows);
+    return title
+      ? {
+          value: null,
+          spinner: false,
+          dimmed: false,
+          valueLevel: 'ok',
+          title,
+          sub: 'Open for details',
+          aria: title,
+        }
+      : {
+          value: null,
+          spinner: true,
+          dimmed: false,
+          valueLevel: 'ok',
+          title: 'Checking…',
+          sub: null,
+          aria,
+        };
+  }
   const value = `${top.meter.shownPercent}%`;
   if (state === 'resting')
     return {
       value,
+      spinner: false,
       dimmed,
       valueLevel: top.meter.level,
       title: 'All limits fine',
@@ -313,6 +347,7 @@ export function capsuleCopy(
     };
   return {
     value,
+    spinner: false,
     dimmed,
     valueLevel: top.meter.level,
     title: `${top.name} · ${windowName(top.meter.window)}`,
@@ -349,13 +384,15 @@ export function cardCopy(rows: readonly UsageRow[]): CardCopy {
   const used = top?.meter.usedPercent ?? 0;
   const lead = top ? `${top.name} ${windowName(top.meter.window)}` : '';
   const age = freshestAge(rows);
+  const noData = top ? null : noDataTitle(rows);
   return {
     title:
-      used >= 90
+      noData ??
+      (used >= 90
         ? `${lead} is almost out`
         : used >= 70
           ? `${lead} is getting low`
-          : 'Plenty left',
+          : 'Plenty left'),
     subtitle: `${providerCount(rows.length)} · updated ${ageLong(age ?? 0)} ago`,
     rows: rows.map((row) => ({
       provider: row.provider,

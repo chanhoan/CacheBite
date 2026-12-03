@@ -65,7 +65,6 @@ pub enum NativeCommand {
     GetProviderStates,
     GetHostMetrics,
     GetSettings,
-    GetHistory,
     GetPetPackage,
     GetPlatformCapabilities,
     SavePosition,
@@ -110,7 +109,6 @@ pub fn command_allowed(window_label: &str, command: NativeCommand) -> bool {
                 | NativeCommand::GetProviderStates
                 | NativeCommand::GetHostMetrics
                 | NativeCommand::GetSettings
-                | NativeCommand::GetHistory
                 | NativeCommand::GetPetPackage
                 | NativeCommand::GetPlatformCapabilities
                 | NativeCommand::RefreshProvider

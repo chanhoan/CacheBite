@@ -258,7 +258,6 @@ export const rendererFixtureGateway: AppGateway = {
     hide_show_hotkey: { status: 'available' },
   }),
   updateSettings: async (settings) => settings,
-  getHistory: async () => ({ claude: [], codex: [], antigravity: [] }),
   refreshProvider: async () => undefined,
   startDragging: async () => undefined,
   listenPositionMoved: async () => () => undefined,

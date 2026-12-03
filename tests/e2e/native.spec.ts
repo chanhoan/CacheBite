@@ -14,13 +14,13 @@ type ProviderStates = {
   codex: { unavailable_reason: string | null; snapshot: unknown | null };
 };
 
-type HistoryStore = {
-  claude: { samples: unknown[] };
-  codex: { samples: unknown[] };
-};
+type ProviderId = 'claude' | 'codex' | 'antigravity';
+type DesktopStyle = 'compact' | 'full' | 'minimal';
 
-type NativeSettings = {
-  selected_providers: ['claude' | 'codex' | 'antigravity', ...string[]];
+/** The settings wire as `get_settings` returns it; only what the spec reads is typed. */
+type NativeSettings = Record<string, unknown> & {
+  selected_providers: ProviderId[];
+  desktop_style: DesktopStyle;
 };
 
 type NativeWindowState = {
@@ -70,25 +70,42 @@ describe(`CacheBite native ${expectedMode} composition smoke`, () => {
     );
   };
 
-  const invokeFromCurrentWindow = async <T = undefined>(command: string) =>
+  const invokeFromCurrentWindow = async <T = undefined>(
+    command: string,
+    args: Record<string, unknown> = {},
+  ) =>
     browser.executeAsync(
-      (requestedCommand: string, done: (result: InvokeResult<T>) => void) => {
+      (
+        requestedCommand: string,
+        requestedArgs: Record<string, unknown>,
+        done: (result: InvokeResult<T>) => void,
+      ) => {
         const internals = (
           window as Window & {
             __TAURI_INTERNALS__: {
-              invoke<T>(command: string): Promise<T>;
+              invoke<T>(
+                command: string,
+                args: Record<string, unknown>,
+              ): Promise<T>;
             };
           }
         ).__TAURI_INTERNALS__;
         void internals
-          .invoke<T>(requestedCommand)
+          .invoke<T>(requestedCommand, requestedArgs)
           .then((value) => done({ status: 'resolved', value }))
           .catch((reason: unknown) =>
             done({ status: 'rejected', reason: String(reason) }),
           );
       },
       command,
+      args,
     );
+
+  const resolved = <T>(result: InvokeResult<T>, command: string): T => {
+    if (result.status !== 'resolved')
+      throw new Error(`${command} was rejected: ${result.reason}`);
+    return result.value;
+  };
 
   const getNativeWindowStates = async () => {
     const result =
@@ -167,72 +184,90 @@ describe(`CacheBite native ${expectedMode} composition smoke`, () => {
     }
   });
 
-  const waitForPersistedPrimary = async (
-    provider: NativeSettings['selected_providers'][0],
-  ) => {
-    let settings: InvokeResult<NativeSettings> | undefined;
+  const readSettings = async () =>
+    resolved(
+      await invokeFromCurrentWindow<NativeSettings>('get_settings'),
+      'get_settings',
+    );
+
+  /** Saves `settings` from the panel and waits until the overlay applied it. */
+  const saveSettings = async (settings: NativeSettings) => {
+    await switchToCacheBiteWindow('panel');
+    resolved(
+      await invokeFromCurrentWindow('update_settings', { settings }),
+      'update_settings',
+    );
+    await switchToCacheBiteWindow('overlay');
     await browser.waitUntil(
-      async () => {
-        settings =
-          await invokeFromCurrentWindow<NativeSettings>('get_settings');
-        return (
-          settings.status === 'resolved' &&
-          settings.value.selected_providers[0] === provider
-        );
-      },
+      async () =>
+        (await $('.stage').getAttribute('data-style')) ===
+        settings.desktop_style,
       {
         timeout: 10_000,
         interval: 100,
-        timeoutMsg: `Primary provider was not persisted as ${provider}`,
+        timeoutMsg: `Overlay did not switch to ${settings.desktop_style}`,
       },
     );
   };
+
+  /**
+   * Runs `run` under patched settings and always restores the originals:
+   * a style change resizes the overlay, and later tests' selectors assume
+   * the Compact capsule.
+   */
+  const withSettings = async (
+    patch: Partial<NativeSettings>,
+    run: () => Promise<void>,
+  ) => {
+    await switchToCacheBiteWindow('panel');
+    const original = await readSettings();
+    try {
+      await saveSettings({ ...original, ...patch });
+      await run();
+    } finally {
+      await saveSettings(original);
+    }
+  };
+
+  const expectForbidden = async (
+    command: string,
+    args: Record<string, unknown> = {},
+  ) =>
+    expect(await invokeFromCurrentWindow(command, args)).toEqual({
+      status: 'rejected',
+      reason: 'forbidden',
+    });
+
+  it('starts the overlay even though setup finishes after it loads', async () => {
+    await switchToCacheBiteWindow('overlay');
+    await $('.stage').waitForExist({ timeout: 15_000 });
+    expect(await $('body').getText()).not.toContain(
+      'CacheBite could not start',
+    );
+  });
 
   it('hydrates through registered IPC and reports the selected collectors', async () => {
     await showPanelFromOverlayWindow();
     const app = $('main[aria-label="CacheBite"]');
     await expect(app).toExist();
-    await expect(app).toHaveAttribute(
-      'data-collector-mode-claude',
-      expectedMode,
-    );
-    await expect(app).toHaveAttribute(
-      'data-collector-mode-codex',
-      expectedMode,
-    );
+    for (const provider of ['claude', 'codex', 'antigravity']) {
+      await expect(app).toHaveAttribute(
+        `data-collector-mode-${provider}`,
+        expectedMode,
+      );
+    }
     const bodyText = await $('body').getText();
     expect(bodyText).not.toContain('CacheBite is starting');
     expect(bodyText).not.toContain('CacheBite could not start');
     expect(bodyText).not.toContain('Pet package unavailable');
   });
 
-  it('authorizes history IPC only from the panel window', async () => {
-    const overlayHistory = await invokeFromCurrentWindow('get_history');
-    expect(overlayHistory).toEqual({
-      status: 'rejected',
-      reason: 'forbidden',
-    });
-
-    await showPanelFromOverlayWindow();
-
-    await expect($('section[aria-label="Usage panel"]')).toExist();
-    const panelHistory =
-      await invokeFromCurrentWindow<HistoryStore>('get_history');
-    expect(panelHistory.status).toBe('resolved');
-    if (panelHistory.status !== 'resolved')
-      throw new Error(`Panel history unavailable: ${panelHistory.reason}`);
-    expect(Array.isArray(panelHistory.value.claude.samples)).toBe(true);
-    expect(Array.isArray(panelHistory.value.codex.samples)).toBe(true);
-  });
-
   it('reads live host metrics and limits volume details to the panel', async () => {
-    const getHostMetrics = async () => {
-      const result =
-        await invokeFromCurrentWindow<HostMetricsWire>('get_host_metrics');
-      if (result.status === 'rejected')
-        throw new Error(`get_host_metrics was rejected: ${result.reason}`);
-      return result.value;
-    };
+    const getHostMetrics = async () =>
+      resolved(
+        await invokeFromCurrentWindow<HostMetricsWire>('get_host_metrics'),
+        'get_host_metrics',
+      );
     const assertReading = (reading: HostReadingWire | null) => {
       if (!reading) throw new Error('Host reading unavailable');
       expect(Object.keys(reading).sort()).toEqual(['level', 'used_percent']);
@@ -294,17 +329,13 @@ describe(`CacheBite native ${expectedMode} composition smoke`, () => {
     await waitForPanelVisibility(false);
 
     const toggleAndWaitForVisibility = async (expectedVisible: boolean) => {
-      const result = await invokeFromCurrentWindow<'shown' | 'hidden'>(
+      const value = resolved(
+        await invokeFromCurrentWindow<'shown' | 'hidden'>('toggle_panel'),
         'toggle_panel',
       );
-
-      if (result.status !== 'resolved')
-        throw new Error(`toggle_panel was rejected: ${result.reason}`);
-
-      expect(result.value).toBe(expectedVisible ? 'shown' : 'hidden');
+      expect(value).toBe(expectedVisible ? 'shown' : 'hidden');
       await waitForPanelVisibility(expectedVisible);
-
-      return result.value;
+      return value;
     };
 
     const toggleResults = [
@@ -318,53 +349,178 @@ describe(`CacheBite native ${expectedMode} composition smoke`, () => {
     await waitForPanelVisibility(false);
   });
 
-  it('authorizes the panel toggle only from the overlay window', async () => {
+  it('opens the panel from a single click without ever closing it', async () => {
+    await switchToCacheBiteWindow('overlay');
+    await waitForPanelVisibility(false);
+    for (let press = 0; press < 2; press += 1) {
+      resolved(await invokeFromCurrentWindow('open_panel'), 'open_panel');
+      await waitForPanelVisibility(true);
+    }
+  });
+
+  it('keeps the overlay gestures out of the panel', async () => {
     await showPanelFromOverlayWindow();
-    await expect($('section[aria-label="Usage panel"]')).toExist();
+    await expect($('.popover')).toExist();
 
     // The panel dismisses itself with `hide_panel`; the toggle is the pet's.
-    expect(await invokeFromCurrentWindow('toggle_panel')).toEqual({
-      status: 'rejected',
-      reason: 'forbidden',
-    });
-
     // The context menu is likewise the pet's gesture. Only the forbidden
     // direction is exercised: invoking it from the overlay would pop a real
     // native menu and park the run inside its modal loop.
-    expect(await invokeFromCurrentWindow('show_pet_menu')).toEqual({
-      status: 'rejected',
-      reason: 'forbidden',
+    // Valid arguments, so the allowlist (not argument parsing) rejects them.
+    await expectForbidden('toggle_panel');
+    await expectForbidden('show_pet_menu');
+    await expectForbidden('open_panel');
+    await expectForbidden('fit_overlay', {
+      width: 354,
+      height: 52,
+      bite: { x: 0, y: 0, width: 52, height: 52 },
+    });
+    await expectForbidden('update_tray', {
+      title: '19%',
+      tooltip: 'CacheBite',
+      busy: false,
     });
   });
 
-  it('authorizes the update commands only from the panel window', async () => {
+  it('keeps the panel commands out of the overlay', async () => {
+    await showPanelFromOverlayWindow();
+    const settings = await readSettings();
     await switchToCacheBiteWindow('overlay');
-    expect(await invokeFromCurrentWindow('get_update_state')).toEqual({
-      status: 'rejected',
-      reason: 'forbidden',
-    });
-    expect(await invokeFromCurrentWindow('check_for_update')).toEqual({
-      status: 'rejected',
-      reason: 'forbidden',
-    });
-    expect(await invokeFromCurrentWindow('install_update')).toEqual({
-      status: 'rejected',
-      reason: 'forbidden',
-    });
+    await expectForbidden('get_update_state');
+    await expectForbidden('check_for_update');
+    await expectForbidden('install_update');
+    await expectForbidden('refresh_provider', { provider: 'claude' });
+    await expectForbidden('update_settings', { settings });
+  });
+
+  it('no longer registers the retired history command', async () => {
+    for (const label of ['overlay', 'panel'] as const) {
+      if (label === 'panel') await showPanelFromOverlayWindow();
+      expect((await invokeFromCurrentWindow('get_history')).status).toBe(
+        'rejected',
+      );
+    }
+  });
+
+  it('rejects an invalid overlay size and tray text', async () => {
+    await switchToCacheBiteWindow('overlay');
+    expect(
+      await invokeFromCurrentWindow('fit_overlay', {
+        width: 0,
+        height: 52,
+        bite: { x: 0, y: 0, width: 52, height: 52 },
+      }),
+    ).toEqual({ status: 'rejected', reason: 'invalid_overlay_size' });
+    // Only the failing path: a valid call would rewrite the real tray.
+    expect(
+      await invokeFromCurrentWindow('update_tray', {
+        title: '123456789',
+        tooltip: '',
+        busy: false,
+      }),
+    ).toEqual({ status: 'rejected', reason: 'invalid_tray_text' });
   });
 
   if (expectedMode === 'fixture') {
-    const openPanel = async () => {
-      await showPanelFromOverlayWindow();
+    // Every fixture collector answers `CredentialsMissing`, so each selected
+    // provider renders as a sign-in row instead of hiding like a missing CLI.
+    const ALL: ProviderId[] = ['claude', 'codex', 'antigravity'];
+    const NAMES = ['Claude', 'Codex', 'Antigravity'];
+    const SHELF_WIDTH = [220, 240, 360];
+
+    const waitForCapsule = async (title: string) => {
+      let seen = '';
+      await browser
+        .waitUntil(
+          async () => {
+            seen = await browser.execute(
+              () => document.querySelector('.capsule')?.textContent ?? '(none)',
+            );
+            return seen.includes(title);
+          },
+          {
+            timeout: 15_000,
+            timeoutMsg: `Capsule never read "${title}"`,
+          },
+        )
+        .catch((error: unknown) => {
+          throw new Error(`Capsule read "${seen}", wanted "${title}"`, {
+            cause: error,
+          });
+        });
     };
 
-    const readUpdateState = async () => {
-      const result =
-        await invokeFromCurrentWindow<NativeUpdateState>('get_update_state');
-      if (result.status !== 'resolved')
-        throw new Error(`get_update_state was rejected: ${result.reason}`);
-      return result.value;
-    };
+    for (const count of [1, 2, 3]) {
+      it(`shows all ${count} selected providers in the capsule and the popover`, async () => {
+        await withSettings(
+          { selected_providers: ALL.slice(0, count), desktop_style: 'compact' },
+          async () => {
+            await waitForCapsule('Claude · Sign in needed');
+            await expect($('.capsule')).toHaveText(
+              expect.stringContaining('Open for details'),
+            );
+            expect(await $$('.capsule .dots .dot').length).toBe(
+              count > 1 ? count : 0,
+            );
+
+            await showPanelFromOverlayWindow();
+            await browser.waitUntil(
+              async () =>
+                (await $$('section[aria-label$=" usage"]').length) === count,
+              { timeoutMsg: `Popover did not show ${count} tiles` },
+            );
+            for (const name of NAMES.slice(0, count)) {
+              await expect($(`section[aria-label="${name} usage"]`)).toHaveText(
+                expect.stringContaining(`Sign in to the ${name} CLI`),
+              );
+            }
+            await hidePanelFromPanelWindow();
+          },
+        );
+      });
+    }
+
+    it('sizes the overlay for the Full and Minimal styles', async () => {
+      const width = (selector: string) =>
+        browser.execute(
+          (css) =>
+            document.querySelector<HTMLElement>(css)?.getBoundingClientRect()
+              .width ?? 0,
+          selector,
+        );
+      await withSettings(
+        { selected_providers: ALL, desktop_style: 'full' },
+        async () => {
+          await $('.shelf').waitForExist();
+          // WebView2 and WebKitGTK may round differently from Chrome.
+          expect(
+            Math.abs((await width('.shelf')) - SHELF_WIDTH[2]),
+          ).toBeLessThanOrEqual(1);
+        },
+      );
+      await withSettings({ desktop_style: 'minimal' }, async () => {
+        await $('.ambient').waitForExist();
+        const size = await browser.execute(() => {
+          const rect = document
+            .querySelector<HTMLElement>('.ambient')
+            ?.getBoundingClientRect();
+          return { width: rect?.width ?? 0, height: rect?.height ?? 0 };
+        });
+        expect(Math.abs(size.width - 240)).toBeLessThanOrEqual(1);
+        expect(Math.abs(size.height - 120)).toBeLessThanOrEqual(1);
+        // `fit_overlay` grew the native window to hold the glow.
+        await browser.waitUntil(
+          async () => (await browser.execute(() => window.innerWidth)) >= 240,
+          { timeoutMsg: 'Overlay window was not fitted to the Minimal glow' },
+        );
+      });
+    });
+
+    const readUpdateState = async () =>
+      resolved(
+        await invokeFromCurrentWindow<NativeUpdateState>('get_update_state'),
+        'get_update_state',
+      );
 
     const settleUpdateStatus = async (expected: string) => {
       let seen = '';
@@ -382,98 +538,80 @@ describe(`CacheBite native ${expectedMode} composition smoke`, () => {
       );
     };
 
+    const openSettings = async () => {
+      await $('button=Settings').click();
+      await expect($('.settings')).toExist();
+    };
+
     it('reports the running version through the panel', async () => {
-      await openPanel();
+      await showPanelFromOverlayWindow();
       // The bundle version is the updater's `current_version`; an empty one
       // would make every comparison meaningless.
       expect((await readUpdateState()).currentVersion).not.toBe('');
     });
 
     if (expectedUpdate === 'available') {
-      it('routes the available update through Settings', async () => {
-        await openPanel();
+      it('offers the available update from the Settings version row', async () => {
+        await showPanelFromOverlayWindow();
         // Revealing the panel is itself a check trigger, so the state settles
         // without any manual action.
         await settleUpdateStatus('available');
-
-        const settingsButton = $(
-          'button[aria-label="Settings, update available"]',
+        await openSettings();
+        const install = $('button.update');
+        await expect(install).toHaveText(
+          expect.stringContaining('Update available — '),
         );
-        await expect(settingsButton).toExist();
-        await expect(settingsButton).toHaveAttribute(
-          'aria-label',
-          'Settings, update available',
-        );
-        await expect($('[data-testid="settings-update-dot"]')).toExist();
-
-        await settingsButton.click();
-
-        const settingsSection = $(
-          'section[aria-labelledby="settings-heading"]',
-        );
-        await expect(settingsSection).toExist();
-        const availableUpdateText = 'Update available';
-        await expect($('.update-available-row span')).toHaveText(
-          availableUpdateText,
-        );
-        await expect($('button=Install and restart')).toBeEnabled();
-        await expect($('button=Check for updates')).not.toExist();
-        await expect($('button=Later')).not.toExist();
+        await expect(install).toBeEnabled();
       });
 
       it('spends only one check when the panel is reopened inside the floor', async () => {
-        await openPanel();
+        await showPanelFromOverlayWindow();
         await settleUpdateStatus('available');
 
-        const first = await invokeFromCurrentWindow<number>(
+        const first = resolved(
+          await invokeFromCurrentWindow<number>('get_update_probe_count'),
           'get_update_probe_count',
         );
-        if (first.status !== 'resolved')
-          throw new Error(`probe count was rejected: ${first.reason}`);
 
         await hidePanelFromPanelWindow();
-        await openPanel();
+        await showPanelFromOverlayWindow();
         await settleUpdateStatus('available');
 
-        const second = await invokeFromCurrentWindow<number>(
+        const second = resolved(
+          await invokeFromCurrentWindow<number>('get_update_probe_count'),
           'get_update_probe_count',
         );
-        if (second.status !== 'resolved')
-          throw new Error(`probe count was rejected: ${second.reason}`);
 
         // The second reveal falls inside PANEL_OPEN_CHECK_FLOOR (15 minutes).
-        expect(second.value).toBe(first.value);
+        expect(second).toBe(first);
       });
     }
 
     if (expectedUpdate === 'failed') {
-      it('reports a recoverable failure without blocking the panel', async () => {
-        await openPanel();
+      it('reports a recoverable failure without blocking the popover', async () => {
+        await showPanelFromOverlayWindow();
         await settleUpdateStatus('failed');
 
-        await expect($('button=Settings')).toExist();
-        await expect($('[data-testid="settings-update-dot"]')).not.toExist();
-
-        // Usage collection is untouched by a failed update check. The refresh
-        // control reads the same whether one or both columns are showing.
-        await expect($('section[aria-label="Usage panel"]')).toExist();
+        // Usage collection is untouched by a failed update check.
         await $('button=Refresh now').click();
-        await expect($('section[aria-label="Usage panel"]')).toExist();
-        await $('button=Settings').click();
-        await expect($('.update-available-row')).not.toExist();
-        await expect($('button=Install and restart')).not.toExist();
-        await expect($('button=Check for updates')).not.toExist();
+        await expect($('.popover')).toExist();
+        await openSettings();
+        await expect($('.settings')).toHaveText(
+          expect.stringContaining('Update failed'),
+        );
+        await expect($('button.update')).not.toExist();
       });
     }
 
     if (expectedUpdate === 'none') {
-      it('shows no banner and reports up to date', async () => {
-        await openPanel();
+      it('reports up to date in the Settings version row', async () => {
+        await showPanelFromOverlayWindow();
         await settleUpdateStatus('up_to_date');
-
-        await expect(
-          $('section[role="status"][aria-live="polite"]'),
-        ).not.toExist();
+        await openSettings();
+        await expect($('.settings')).toHaveText(
+          expect.stringContaining('Up to date'),
+        );
+        await expect($('button.update')).not.toExist();
       });
     }
   }
@@ -482,13 +620,18 @@ describe(`CacheBite native ${expectedMode} composition smoke`, () => {
     it('shows credential-free production provider states after panel hydration', async () => {
       await showPanelFromOverlayWindow();
 
-      // Neither provider is connected in the production composition, so the
-      // panel keeps both columns rather than collapsing to one.
-      const claudeColumn = $('[data-provider="claude"]');
-      await expect(claudeColumn).toExist();
-      await expect($('[data-provider="codex"]')).toExist();
-      const panelText = await $('section[aria-label="Usage panel"]').getText();
-      expect(panelText).not.toMatch(/oauth_api|cli_rpc|cached/);
+      // The default selection is Claude alone; with no credentials it asks
+      // for a sign-in instead of showing numbers.
+      const claudeTile = $('section[aria-label="Claude usage"]');
+      await expect(claudeTile).toHaveText(
+        expect.stringContaining('Sign in to the Claude CLI'),
+      );
+      await expect(claudeTile).toHaveText(
+        expect.stringContaining('claude login'),
+      );
+      expect(await $$('section[aria-label$=" usage"]').length).toBe(1);
+      const popoverText = await $('.popover').getText();
+      expect(popoverText).not.toMatch(/oauth_api|cli_rpc|cached/);
 
       let providerStates: InvokeResult<ProviderStates> | undefined;
       try {
@@ -530,38 +673,25 @@ describe(`CacheBite native ${expectedMode} composition smoke`, () => {
       );
       expect(providerStates.value.claude.snapshot).toBeNull();
       expect(providerStates.value.codex.snapshot).toBeNull();
+    });
 
+    it('persists the desktop style chosen in Settings', async () => {
+      await showPanelFromOverlayWindow();
+      await $('button=Settings').click();
       try {
-        await expect(claudeColumn).toHaveAttribute(
-          'aria-label',
-          'Claude usage (primary)',
+        await $('button=Full').click();
+        await browser.waitUntil(
+          async () => (await readSettings()).desktop_style === 'full',
+          { timeout: 10_000, timeoutMsg: 'Full style was not persisted' },
         );
-        // The control names its target rather than following a selection, so
-        // promoting the other provider takes one click and no tab switch.
-        const promoteCodex = $('button=Set Codex as primary');
-        await expect(promoteCodex).toBeEnabled();
-        await promoteCodex.click();
-        await waitForPersistedPrimary('codex');
-        await expect($('[data-provider="codex"]')).toHaveAttribute(
-          'aria-label',
-          'Codex usage (primary)',
-        );
-        // The candidate flips to the other side instead of going away: with
-        // both columns on screen there is always one provider left to offer.
-        await expect($('button=Set Claude as primary')).toBeEnabled();
         await expect($('body')).not.toHaveText(
           expect.stringContaining('Settings could not be saved'),
         );
-        await expect($('body')).not.toHaveText(
-          expect.stringContaining('autostart integration is unavailable'),
-        );
       } finally {
-        const promoteClaude = $('button=Set Claude as primary');
-        if (await promoteClaude.isExisting()) await promoteClaude.click();
-        await waitForPersistedPrimary('claude');
-        await expect(claudeColumn).toHaveAttribute(
-          'aria-label',
-          'Claude usage (primary)',
+        await $('button=Compact').click();
+        await browser.waitUntil(
+          async () => (await readSettings()).desktop_style === 'compact',
+          { timeout: 10_000, timeoutMsg: 'Compact style was not restored' },
         );
       }
     });

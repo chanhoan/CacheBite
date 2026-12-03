@@ -21,7 +21,6 @@ fn apply_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<t
         host::get_host_metrics,
         refresh::ipc::get_window_states,
         refresh::ipc::get_settings,
-        refresh::ipc::get_history,
         refresh::ipc::get_pet_package,
         refresh::ipc::get_platform_capabilities,
         refresh::ipc::save_position,
@@ -49,7 +48,6 @@ fn apply_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<t
         refresh::ipc::get_provider_states,
         host::get_host_metrics,
         refresh::ipc::get_settings,
-        refresh::ipc::get_history,
         refresh::ipc::get_pet_package,
         refresh::ipc::get_platform_capabilities,
         refresh::ipc::save_position,
@@ -201,7 +199,7 @@ pub fn run() {
             };
             let snapshots = Arc::new(store::SnapshotRepository::new(&app_data));
             let history = Arc::new(store::HistoryRepository::new(&app_data));
-            let persistence = refresh::RefreshPersistence::new(snapshots, history.clone());
+            let persistence = refresh::RefreshPersistence::new(snapshots, history);
             let service = refresh::RefreshService::new(
                 refresh::RefreshHandle::spawn_persistent(
                     claude,
@@ -222,9 +220,6 @@ pub fn run() {
             );
             refresh::ipc::emit_provider_states(app.handle(), &service);
             app.manage(settings_repository);
-            // Share the repository the refresh actors already write through
-            // instead of constructing a second one over the same file.
-            app.manage(history);
             app.manage(store::PetPackageRepository::new(app.path().app_data_dir()?));
             app.manage(service);
             app.manage(collector_mode);

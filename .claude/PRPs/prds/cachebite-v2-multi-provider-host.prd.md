@@ -131,7 +131,7 @@ CacheBite를 v2로 리워크한다. ① provider 모델을 Claude·Codex·Antigr
 | 3 | 호스트 리소스 수집기 | `sysinfo` 샘플러(2초/30초), 새 IPC 명령, fixture | complete | with 1, 2, 4 | - | `.claude/PRPs/plans/completed/phase3-host-resource-collector.plan.md` (report: `.claude/PRPs/reports/phase3-host-resource-collector-report.md`) |
 | 4 | 디자인 계획 | artifact Claude Design: 1/2/3개 오버레이·패널 레이아웃, 호스트 요약/상세, Settings 선택기, 펫의 비중과 기분 기준 확정 | complete | with 1, 2, 3 | - | `.claude/PRPs/plans/completed/phase4-v2-design-plan.plan.md` (report: `.claude/PRPs/reports/phase4-v2-design-plan-report.md`, artifact: https://claude.ai/artifact/FvHUSornvQ7TuJ9j3CqnsD) |
 | 5 | 디자인 구현 | 렌더러 교체: 개수별 레이아웃, 호스트 UI, Settings(선택, 순서, 그룹, 사용률/남은 비율) | complete | - | 1, 2, 3, 4 | `.claude/PRPs/plans/completed/phase5-v2-design-implementation.plan.md` (report: `.claude/PRPs/reports/phase5-v2-design-implementation-report.md`) |
-| 6 | 계약·문서·E2E 마무리 | CLAUDE.md 불변식, `docs/architecture.md`, `docs/ui-contract.md`, 렌더러/네이티브 E2E 1/2/3 변형 | pending | - | 5 | - |
+| 6 | 계약·문서·E2E 마무리 | CLAUDE.md 불변식, `docs/architecture.md`, `docs/ui-contract.md`, 렌더러/네이티브 E2E 1/2/3 변형 | complete | - | 5 | `.claude/PRPs/plans/completed/phase6-v2-contracts-docs-e2e.plan.md` (report: `.claude/PRPs/reports/phase6-v2-contracts-docs-e2e-report.md`) |
 
 ### Phase Details
 
@@ -209,6 +209,9 @@ Phase 1, 3, 4는 서로 의존하지 않아 동시에 진행할 수 있다. 호�
 | Windows 트레이 숫자 | 툴팁에 표시(macOS는 메뉴 막대 title) | 아이콘에 숫자 그리기 | Windows 트레이는 글자 표시 불가, 제품 오너 결정 |
 | Bite 클릭 규칙 | 더블클릭 = 팝오버 토글(모든 스타일), Minimal 클릭은 Bite 기준 배치 | Full 더블클릭 = 숨김, Minimal 클릭 = 트레이 기준 | artifact 안의 충돌, 제품 오너 결정 |
 | 기존 펫 | tabby/corgi/momo 은퇴, Bite만 | 선택기만 숨김 | 제품 오너 결정 |
+| 미사용 `get_history` (E1) | IPC만 제거, 히스토리 저장은 유지 | 저장소까지 제거 / 그대로 둠 | 제품 오너 결정 (2026-12-03, Phase 6 계획) |
+| 데이터 없음 캡슐 (E2) | 첫 provider 상태를 제목으로(`Claude · Sign in needed` / `Open for details`), 하나라도 확인 중이면 `Checking…` | `Checking…` 유지 | 제품 오너 결정 (2026-12-03, Phase 6 계획). artifact States 표에 행 추가 |
+| 시작 경합 | 렌더러가 거부된 시작 읽기를 300 ms 간격 10회 재시도 | 창 생성을 setup 끝으로 옮김 | Phase 6 네이티브 E2E에서 발견: 오버레이가 setup 완료 전에 IPC를 불러 "could not start"에 머묾. 렌더러 한 곳 수정이 더 작다 |
 
 ---
 

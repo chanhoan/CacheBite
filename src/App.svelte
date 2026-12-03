@@ -118,6 +118,13 @@
   // `Date.now()` is not a reactive dependency; this ticker drives the
   // fresh→stale transitions and the "updated … ago" labels.
   const CLOCK_TICK_MS = 60_000;
+  /**
+   * The config windows load while native setup is still building collectors,
+   * and the state their first reads need is managed only at its end. A
+   * rejected startup read is retried this many times before the error shows.
+   */
+  const STARTUP_RETRIES = 10;
+  const STARTUP_RETRY_MS = 300;
   /** The native sampler refreshes CPU/RAM every 2 s (disks every 30 s). */
   const HOST_POLL_MS = 2_000;
   let nowMs = $state(Date.now());
@@ -325,7 +332,7 @@
     }
   };
 
-  const start = async () => {
+  const start = async (retriesLeft = STARTUP_RETRIES) => {
     const attempt = ++startupAttempt;
     cleanupListeners();
     startupState = 'loading';
@@ -375,6 +382,12 @@
     } catch {
       if (stale(attempt)) return;
       cleanupListeners();
+      if (retriesLeft > 0) {
+        window.setTimeout(() => {
+          if (!stale(attempt)) void start(retriesLeft - 1);
+        }, STARTUP_RETRY_MS);
+        return;
+      }
       startupState = 'error';
     }
   };
@@ -585,6 +598,7 @@
   class:panel={windowLabel === 'panel'}
   data-collector-mode-claude={collectorMode?.claude}
   data-collector-mode-codex={collectorMode?.codex}
+  data-collector-mode-antigravity={collectorMode?.antigravity}
   data-platform={os}
   data-window-label={windowLabel}
 >

@@ -58,20 +58,6 @@ export interface TrayStatus {
   readonly tooltip: string;
   readonly busy: boolean;
 }
-export interface HistoryPointModel {
-  readonly usedPercent: number;
-  readonly startsNewSegment: boolean;
-}
-export interface HistorySampleModel {
-  readonly capturedAt: string;
-  readonly session: HistoryPointModel | null;
-  readonly weekly: HistoryPointModel | null;
-}
-export interface HistoryModels {
-  readonly claude: readonly HistorySampleModel[];
-  readonly codex: readonly HistorySampleModel[];
-  readonly antigravity: readonly HistorySampleModel[];
-}
 export interface PetPackageModel {
   readonly manifest: unknown;
   readonly assetBaseUrl: string;
@@ -172,7 +158,6 @@ export interface AppGateway {
   getPetPackage(): Promise<PetPackageModel>;
   getPlatformCapabilities(): Promise<PlatformCapabilities>;
   updateSettings(settings: AppSettings): Promise<AppSettings>;
-  getHistory(): Promise<HistoryModels>;
   refreshProvider(provider: Provider): Promise<void>;
   startDragging(): Promise<void>;
   listenPositionMoved(
@@ -243,18 +228,7 @@ type SettingsWire = {
   bite_wander: boolean;
   logical_position: { x: number; y: number };
 };
-type HistoryWire = {
-  claude: { samples: HistorySampleWire[] };
-  codex: { samples: HistorySampleWire[] };
-  antigravity: { samples: HistorySampleWire[] };
-};
 type PetPackageWire = { manifest: unknown; asset_base_url: string };
-type HistorySampleWire = {
-  captured_at: string;
-  session: HistoryPointWire | null;
-  weekly: HistoryPointWire | null;
-};
-type HistoryPointWire = { used_percent: number; starts_new_segment: boolean };
 const fromSettings = (wire: SettingsWire): AppSettings => ({
   schemaVersion: wire.schema_version,
   selectedProviders: wire.selected_providers,
@@ -285,18 +259,6 @@ const toSettings = (settings: AppSettings): SettingsWire => ({
   bite_wander: settings.biteWander,
   logical_position: settings.logicalPosition,
 });
-const historySamples = (samples: HistorySampleWire[]): HistorySampleModel[] =>
-  samples.map((sample) => ({
-    capturedAt: sample.captured_at,
-    session: sample.session && {
-      usedPercent: sample.session.used_percent,
-      startsNewSegment: sample.session.starts_new_segment,
-    },
-    weekly: sample.weekly && {
-      usedPercent: sample.weekly.used_percent,
-      startsNewSegment: sample.weekly.starts_new_segment,
-    },
-  }));
 
 export const tauriGateway: AppGateway = {
   getCollectorMode: () => invokeNative('get_collector_mode'),
@@ -334,14 +296,6 @@ export const tauriGateway: AppGateway = {
         settings: toSettings(settings),
       }),
     );
-  },
-  async getHistory() {
-    const wire = await invokeNative<HistoryWire>('get_history');
-    return {
-      claude: historySamples(wire.claude.samples),
-      codex: historySamples(wire.codex.samples),
-      antigravity: historySamples(wire.antigravity.samples),
-    };
   },
   refreshProvider: (provider) => invokeNative('refresh_provider', { provider }),
   startDragging: () => getCurrentWindow().startDragging(),
