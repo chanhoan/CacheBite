@@ -556,9 +556,11 @@ async fn wsl_codex_times_out_and_reaps_hanging_launcher() {
     let (root, _) =
         fake_wsl_codex("#!/bin/sh\necho $$ > \"$(dirname \"$0\")/pid\"\nprintf 'CACHEBITE_PGID:%s\\n' $$\nread first\nsleep 30\n");
     let executable = root.path().join("fake-wsl.exe");
+    // Long enough for `sh` to start and write its pid on a loaded runner; the
+    // launcher still hangs past it, so the outcome is the same timeout.
     let collector = WslCodexCollector::with_timeout_for_test(
         WslCommandFactory::with_executable_for_test(executable),
-        Duration::from_millis(100),
+        Duration::from_secs(1),
     );
     assert_eq!(
         collector.collect().await,
@@ -590,11 +592,12 @@ async fn await_reported_pids(
     let read_pid = |path: &std::path::Path| -> Option<i32> {
         fs::read_to_string(path).ok()?.trim().parse().ok()
     };
-    for _ in 0..100 {
+    // Up to 2 s: a loaded CI runner can take well over 100 ms to start `sh`.
+    for _ in 0..200 {
         if let (Some(pid), Some(child_pid)) = (read_pid(pid_file), read_pid(child_pid_file)) {
             return Some((pid, child_pid));
         }
-        tokio::time::sleep(Duration::from_millis(1)).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
     None
 }
@@ -607,7 +610,9 @@ async fn wsl_codex_cancellation_kills_and_reaps_fake_launcher() {
     );
     let collector = WslCodexCollector::with_timeout_for_test(
         WslCommandFactory::with_executable_for_test(root.path().join("fake-wsl.exe")),
-        Duration::from_millis(100),
+        // Outlasts `await_reported_pids` startup on a slow runner, so both pids
+        // exist before the handshake timeout kills the group.
+        Duration::from_secs(1),
     );
     let task = tokio::spawn(async move { collector.collect().await });
     let pid_file = root.path().join("pid");
@@ -616,7 +621,7 @@ async fn wsl_codex_cancellation_kills_and_reaps_fake_launcher() {
         .await
         .expect("fake launcher never reported its pids");
     // Aborting reaches only the outer task: `collect` spawns the WSL work, so
-    // the group is killed when its own 100 ms handshake timeout fires.
+    // the group is killed when its own handshake timeout fires.
     task.abort();
     let _ = task.await;
     await_processes_gone(&[pid, child_pid], "cancelled WSL app-server launcher").await;

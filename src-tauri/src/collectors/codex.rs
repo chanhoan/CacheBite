@@ -417,6 +417,11 @@ pub(crate) fn classify_spawn_error(kind: std::io::ErrorKind) -> CollectorError {
     }
 }
 
+/// How long a CLI that never answered gets to report its exit code. Its exit
+/// status turns a bare pipe error into "update the CLI" (`classify_launch_exit`);
+/// on a busy machine the exit notification can take well over 100 ms.
+const LAUNCH_EXIT_GRACE: Duration = Duration::from_secs(1);
+
 struct ManagedChild {
     child: Option<Child>,
 }
@@ -447,7 +452,7 @@ impl ManagedChild {
         if let Some(status) = child.try_wait().ok().flatten() {
             return status.code();
         }
-        tokio::time::timeout(Duration::from_millis(100), child.wait())
+        tokio::time::timeout(LAUNCH_EXIT_GRACE, child.wait())
             .await
             .ok()?
             .ok()?
