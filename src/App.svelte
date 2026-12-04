@@ -1,45 +1,26 @@
 <script lang="ts">
   import { get } from 'svelte/store';
   import { onMount } from 'svelte';
-  import PetOverlay from './lib/components/PetOverlay.svelte';
-  import UsagePanel from './lib/components/UsagePanel.svelte';
-  import SettingsPanel from './lib/components/SettingsPanel.svelte';
+  import BiteSprite from './lib/components/BiteSprite.svelte';
+  import OverlayStage from './lib/components/OverlayStage.svelte';
+  import Popover from './lib/components/Popover.svelte';
+  import SettingsView from './lib/components/SettingsView.svelte';
   import SpeechBubble from './lib/components/SpeechBubble.svelte';
   import {
     tauriGateway,
     type AppGateway,
     type AppSettings,
     type CollectorModeDiagnostic,
-    type PetSummaryModel,
+    type HostMetricsWire,
     type PlatformCapabilities,
     type ProviderBackendStateWire,
     type UpdateStateWire,
   } from './lib/api/gateway';
-  import { updateViewModel } from './lib/state/updatePresentation';
   import { rendererFixtureGateway } from './lib/api/fixtureGateway';
   import { fromProviderUiSnapshotWire } from './lib/api/providerSnapshot';
   import { nativeNotificationAdapter } from './lib/api/notificationAdapter';
-  import {
-    applyThemePreference,
-    loadThemePreference,
-    persistThemePreference,
-    type ThemePreference,
-  } from './lib/state/theme';
-  import { createProvidersStore } from './lib/stores/providers';
-  import { createSettingsStore } from './lib/stores/settings';
-  import { createInteractionStore } from './lib/stores/interaction';
-  import { derivePetUiState } from './lib/state/engine';
-  import {
-    toProviderPresentation,
-    toSettingsStoreState,
-    hideShowHotkeyLabel,
-  } from './lib/state/presentation';
-  import {
-    beginPointer,
-    pointerButtonsReleased,
-    updatePointer,
-    type PetPointerState,
-  } from './lib/interaction/petPointer';
+  import { validatePetManifest, type PetManifest } from './lib/assets/manifest';
+  import type { Provider, UnavailableReason } from './lib/contracts/domain';
   import {
     configureNotifications,
     createNotificationPolicy,
@@ -48,20 +29,21 @@
     type NotificationDiagnostic,
     type NotificationPolicyState,
   } from './lib/interaction/notificationPolicy';
-  import type {
-    OrbitDirection,
-    PetOverlayViewModel,
-  } from './lib/components/models';
-  import { PROVIDER_NAME, secondaryProvider } from './lib/contracts/domain';
+  import { createInteractionStore } from './lib/stores/interaction';
+  import { createProvidersStore } from './lib/stores/providers';
+  import { hostItems, volumeRows } from './lib/state/hostModel';
+  import { hideShowHotkeyLabel } from './lib/state/presentation';
+  import { applyAppearance } from './lib/state/theme';
+  import { updateViewModel } from './lib/state/updatePresentation';
   import {
-    OVERLAY_BOUNDS_FACTOR,
-    orbitDirection,
-  } from './lib/components/orbitPath';
-  import { validatePetManifest, type PetManifest } from './lib/assets/manifest';
-  import {
-    requestedAnimationKey,
-    resolvePetAnimation,
-  } from './lib/assets/resolver';
+    biteMood,
+    buildRows,
+    popoverCopy,
+    providerHint,
+    providerStatus,
+    type ProviderInput,
+    type ResetMoment,
+  } from './lib/state/usageModel';
 
   const query = new URLSearchParams(window.location.search);
   const rendererFixtureEnabled =
@@ -78,59 +60,48 @@
   }: { gateway?: AppGateway; notificationAdapter?: NotificationAdapter } =
     $props();
   const windowLabel = query.get('window') ?? 'overlay';
+  const ORDER: readonly Provider[] = ['claude', 'codex', 'antigravity'];
+
   const providersStore = createProvidersStore(
     (provider) => void gateway.refreshProvider(provider),
   );
-  const settingsStore = createSettingsStore();
   const interactionStore = createInteractionStore();
   let startupState = $state<'loading' | 'error' | 'ready'>('loading');
   let collectorMode = $state<CollectorModeDiagnostic | null>(null);
   let appSettings = $state<AppSettings>({
-    schemaVersion: 6,
-    primaryProvider: 'claude',
-    // Must match the Rust default (`store/settings.rs`). 'idle' is an animation
-    // key, not a package id, so a getSettings() failure used to guarantee a
-    // failed pet load.
-    selectedPetId: 'tabby',
+    schemaVersion: 8,
+    // Must match the Rust defaults (`store/settings.rs`).
+    selectedProviders: ['claude'],
+    selectedPetId: 'bite',
     bubblesEnabled: true,
     startAtLogin: false,
     notificationsEnabled: false,
     secondaryNotificationsEnabled: false,
-    // Must match the Rust default (`RingMode::Single`).
-    ringMode: 'single',
+    antigravityGroup: null,
+    displayAs: 'remaining',
+    desktopStyle: 'compact',
+    appearance: 'auto',
+    biteWander: true,
     logicalPosition: { x: 0, y: 0 },
   });
+  // The first selection is the main limit for notifications and bubbles.
+  // A function rather than `$derived`: `consume` reads it from event callbacks.
+  const primaryProvider = () => appSettings.selectedProviders[0];
+  /** The engine folds `no_quota` into `unavailable`; the UI tells them apart. */
+  let unavailableReasons = $state<Record<Provider, UnavailableReason | null>>({
+    claude: null,
+    codex: null,
+    antigravity: null,
+  });
+  let resetSignal = $state<{ moment: ResetMoment; key: number } | null>(null);
   let showSettings = $state(false);
   let updateState = $state<UpdateStateWire | null>(null);
-  const availableUpdateVersion = $derived(
-    updateState?.status.status === 'available'
-      ? updateState.status.version
-      : null,
-  );
-  const updateView = $derived(
-    updateState ? updateViewModel(updateState, null, false) : null,
-  );
-  let themePreference = $state<ThemePreference>(
-    loadThemePreference(globalThis.localStorage),
-  );
-  const changeTheme = (preference: ThemePreference) => {
-    themePreference = preference;
-    persistThemePreference(globalThis.localStorage, preference);
-    applyThemePreference(document.documentElement, preference);
-  };
-  let panelShell = $state<HTMLElement | null>(null);
-  let pointer = $state<PetPointerState | null>(null);
-  // `pointer` is replaced with a fresh object on every move, so an effect that
-  // read it directly would tear down and re-register its listeners on every
-  // frame of a drag. The window-level safety net only cares whether a gesture
-  // is open, and a derived boolean wakes dependents only when that flips.
-  const gestureOpen = $derived(pointer !== null);
+  let hostMetrics = $state<HostMetricsWire | null>(null);
   let petPackage = $state<{
     manifest: PetManifest;
     assetBaseUrl: string;
   } | null>(null);
   let petPackageError = $state(false);
-  let petOptions = $state<readonly PetSummaryModel[]>([]);
   let platformCapabilities = $state<PlatformCapabilities | null>(null);
   let notificationState = $state<NotificationPolicyState>(
     createNotificationPolicy(),
@@ -138,15 +109,35 @@
   let notificationDiagnostic = $state<NotificationDiagnostic>({
     status: 'available',
   });
-  // `Date.now()` is not a reactive dependency, so a `$derived` that calls it
-  // only recomputes when some unrelated `$state` happens to change. This ticker
-  // is that dependency: it drives fresh?뭩tale transitions and relative-time
-  // labels when no snapshot arrives. One minute is fine for a 20-minute stale
-  // boundary and for "N min ago"; anything shorter re-renders the always-on
-  // overlay for no visible gain.
+  /**
+   * The rendered content, never capped by the window. Measuring the window's
+   * own height instead fed a short window back as the next panel height, so a
+   * panel that was ever small (hidden, or mid-DPI change) stayed small.
+   */
+  let panelContent = $state<HTMLElement | null>(null);
+  // `Date.now()` is not a reactive dependency; this ticker drives the
+  // fresh→stale transitions and the "updated … ago" labels.
   const CLOCK_TICK_MS = 60_000;
-  /** Overlay window edge in logical pixels ??must match `tauri.conf.json`. */
-  const OVERLAY_WINDOW_PX = 240;
+  const motionQuery =
+    typeof globalThis.matchMedia === 'function'
+      ? globalThis.matchMedia('(prefers-reduced-motion: reduce)')
+      : null;
+  let reducedMotion = $state(motionQuery?.matches ?? false);
+  motionQuery?.addEventListener?.('change', (event) => {
+    reducedMotion = event.matches;
+  });
+  /**
+   * The config windows load while native setup is still building collectors,
+   * and the state their first reads need is managed only at its end. A
+   * rejected startup read is retried this many times before the error shows.
+   */
+  const STARTUP_RETRIES = 10;
+  const STARTUP_RETRY_MS = 300;
+  /** Window moves this soon after a drag still belong to it. */
+  const DRAG_SETTLE_MS = 1_000;
+  let dragEndedAt = Number.NEGATIVE_INFINITY;
+  /** The native sampler refreshes CPU/RAM every 2 s (disks every 30 s). */
+  const HOST_POLL_MS = 2_000;
   let nowMs = $state(Date.now());
   let settingsSaveFailed = $state(false);
   let positionSaveFailed = $state(false);
@@ -156,24 +147,10 @@
   let unlistenPosition: (() => void) | undefined;
   let unlistenSettings: (() => void) | undefined;
   let unlistenUpdate: (() => void) | undefined;
+  let unlistenRefreshing: (() => void) | undefined;
   let mounted = false;
   let startupAttempt = 0;
-  const diagnosticsEnabled = import.meta.env.VITE_CACHEBITE_DIAGNOSTIC === '1';
-  function trace(message: string, detail: unknown = '') {
-    if (!diagnosticsEnabled) return;
-    console.info(`[CacheBite:${windowLabel}] ${message}`, detail ?? '');
-  }
-  async function traceAsync<T>(label: string, operation: Promise<T>) {
-    trace(`${label}:start`);
-    try {
-      const result = await operation;
-      trace(`${label}:ok`);
-      return result;
-    } catch (error) {
-      trace(`${label}:error`, error);
-      throw error;
-    }
-  }
+  let resetCount = 0;
 
   const serializeNotification = (
     transition: (
@@ -202,6 +179,16 @@
         wire.unavailable_reason,
         wire.failure_class,
       );
+    if (
+      wire.unavailable_reason === 'no_quota' ||
+      (wire.unavailable_reason === 'not_installed' &&
+        !wire.snapshot &&
+        !wire.reset_pending)
+    )
+      return providersStore.applyStatus(wire.provider, {
+        kind: 'cli_missing',
+        revision: wire.revision,
+      });
     if (wire.reset_pending) {
       if (wire.snapshot)
         providersStore.apply(
@@ -229,11 +216,6 @@
         kind: 'credentials_missing',
         revision: wire.revision,
       });
-    if (wire.unavailable_reason === 'not_installed')
-      return providersStore.applyStatus(wire.provider, {
-        kind: 'cli_missing',
-        revision: wire.revision,
-      });
     return providersStore.applyStatus(wire.provider, {
       kind: 'fetch_failed',
       revision: wire.revision,
@@ -242,10 +224,22 @@
   };
 
   const consume = (wire: ProviderBackendStateWire) => {
+    unavailableReasons = {
+      ...unavailableReasons,
+      [wire.provider]: wire.unavailable_reason,
+    };
     const events = statusUpdate(wire);
     for (const event of events) {
+      if (
+        event.kind === 'window_reset' &&
+        appSettings.selectedProviders.includes(event.provider)
+      )
+        resetSignal = {
+          moment: { provider: event.provider, window: event.window },
+          key: ++resetCount,
+        };
       interactionStore.handleBubble(event, {
-        primary: appSettings.primaryProvider,
+        primary: primaryProvider(),
         enabled: appSettings.bubblesEnabled,
         dragging: get(interactionStore).dragging,
         fullscreen: get(interactionStore).fullscreen,
@@ -255,9 +249,12 @@
         handleNotificationEvent(
           current,
           event,
-          appSettings.primaryProvider,
+          primaryProvider(),
           notificationAdapter,
-          appSettings.secondaryNotificationsEnabled,
+          // "Include other providers" means the other *selected* ones; the
+          // Claude and Codex actors keep collecting when deselected.
+          appSettings.secondaryNotificationsEnabled &&
+            appSettings.selectedProviders.includes(event.provider),
         ),
       );
     }
@@ -272,32 +269,31 @@
   };
 
   const cleanupListeners = () => {
-    const providerCleanup = unlisten;
-    const positionCleanup = unlistenPosition;
-    const settingsCleanup = unlistenSettings;
-    const updateCleanup = unlistenUpdate;
+    const cleanups = [
+      unlisten,
+      unlistenPosition,
+      unlistenSettings,
+      unlistenUpdate,
+      unlistenRefreshing,
+    ];
+    unlistenRefreshing = undefined;
     unlisten = undefined;
     unlistenPosition = undefined;
     unlistenSettings = undefined;
     unlistenUpdate = undefined;
-    callCleanup(providerCleanup);
-    callCleanup(positionCleanup);
-    callCleanup(settingsCleanup);
-    callCleanup(updateCleanup);
+    cleanups.forEach(callCleanup);
   };
 
   const loadPetPackage = async () => {
-    const loadedPetPackage = await gateway.getPetPackage().catch(() => null);
-    if (!loadedPetPackage) {
+    const loaded = await gateway.getPetPackage().catch(() => null);
+    if (!loaded) {
       petPackageError = true;
       return;
     }
     try {
-      const manifest = validatePetManifest(loadedPetPackage.manifest);
-      resolvePetAnimation(manifest, loadedPetPackage.assetBaseUrl, 'idle');
       petPackage = {
-        manifest,
-        assetBaseUrl: loadedPetPackage.assetBaseUrl,
+        manifest: validatePetManifest(loaded.manifest),
+        assetBaseUrl: loaded.assetBaseUrl,
       };
       petPackageError = false;
     } catch {
@@ -305,91 +301,67 @@
     }
   };
 
-  const loadPetOptions = async () => {
-    // Enumeration is presentation-only: a failure leaves the picker showing
-    // just the active pet rather than blocking the panel.
-    petOptions = await gateway.listPetPackages().catch(() => []);
-  };
+  const stale = (attempt: number) => !mounted || attempt !== startupAttempt;
 
   const registerListeners = async (attempt: number) => {
     try {
-      const providerUnlisten = await traceAsync(
-        'listenProviderStates',
-        gateway.listenProviderStates((state) => consume(state)),
+      const providerUnlisten = await gateway.listenProviderStates((state) =>
+        consume(state),
       );
-      if (!mounted || attempt !== startupAttempt) {
-        callCleanup(providerUnlisten);
-        return;
-      }
+      if (stale(attempt)) return callCleanup(providerUnlisten);
       unlisten = providerUnlisten;
-      const settingsUnlisten = await traceAsync(
-        'listenSettings',
-        gateway.listenSettings((settings) => {
-          const petChanged =
-            settings.selectedPetId !== appSettings.selectedPetId;
-          appSettings = settings;
-          settingsStore.replace(toSettingsStoreState(settings));
-          if (petChanged && windowLabel === 'overlay') void loadPetPackage();
-        }),
-      );
-      if (!mounted || attempt !== startupAttempt) {
-        callCleanup(settingsUnlisten);
-        return;
-      }
+      const settingsUnlisten = await gateway.listenSettings((settings) => {
+        appSettings = settings;
+      });
+      if (stale(attempt)) return callCleanup(settingsUnlisten);
       unlistenSettings = settingsUnlisten;
       if (windowLabel === 'panel') {
-        // `update-state` is only ever rendered by the panel, and the three
-        // update commands are authorized for the panel alone.
-        const updateUnlisten = await traceAsync(
-          'listenUpdateState',
-          gateway.listenUpdateState((state) => {
-            updateState = state;
-          }),
-        );
-        if (!mounted || attempt !== startupAttempt) {
-          callCleanup(updateUnlisten);
-          return;
-        }
+        // `update-state` is rendered by the panel only, and the update
+        // commands are authorized for the panel alone.
+        const updateUnlisten = await gateway.listenUpdateState((state) => {
+          updateState = state;
+        });
+        if (stale(attempt)) return callCleanup(updateUnlisten);
         unlistenUpdate = updateUnlisten;
       }
       if (windowLabel !== 'overlay') return;
-      const positionUnlisten = await traceAsync(
-        'listenPositionMoved',
-        gateway.listenPositionMoved(
-          (position) => {
-            appSettings = { ...appSettings, logicalPosition: position };
-          },
-          () => {
-            positionSaveFailed = true;
-          },
-        ),
+      // The popover starts refreshes; the overlay only hears about them.
+      const refreshingUnlisten = await gateway.listenProviderRefreshing(
+        (provider) => providersStore.markRefreshing(provider),
       );
-      if (!mounted || attempt !== startupAttempt) {
-        callCleanup(positionUnlisten);
-        return;
-      }
+      if (stale(attempt)) return callCleanup(refreshingUnlisten);
+      unlistenRefreshing = refreshingUnlisten;
+      const positionUnlisten = await gateway.listenPositionMoved(
+        (position) => {
+          appSettings = { ...appSettings, logicalPosition: position };
+        },
+        () => {
+          positionSaveFailed = true;
+        },
+        // ponytail: a grace period after the drag ends catches the OS's late
+        // move events; a drag-end event from the OS would be exact.
+        () =>
+          get(interactionStore).dragging ||
+          Date.now() - dragEndedAt < DRAG_SETTLE_MS,
+      );
+      if (stale(attempt)) return callCleanup(positionUnlisten);
       unlistenPosition = positionUnlisten;
-    } catch (error) {
-      trace('listener-registration:error', error);
-      if (mounted && attempt === startupAttempt) cleanupListeners();
+    } catch {
+      if (!stale(attempt)) cleanupListeners();
     }
   };
 
-  const start = async () => {
+  const start = async (retriesLeft = STARTUP_RETRIES) => {
     const attempt = ++startupAttempt;
     cleanupListeners();
     startupState = 'loading';
-    trace('startup:begin', { attempt });
     try {
       const [states, settings, selectedCollectorMode] = await Promise.all([
-        traceAsync('getProviderStates', gateway.getProviderStates()),
-        traceAsync(
-          'getSettings',
-          gateway.getSettings().catch(() => appSettings),
-        ),
-        traceAsync('getCollectorMode', gateway.getCollectorMode()),
+        gateway.getProviderStates(),
+        gateway.getSettings().catch(() => appSettings),
+        gateway.getCollectorMode(),
       ]);
-      if (!mounted || attempt !== startupAttempt) return;
+      if (stale(attempt)) return;
       appSettings = settings;
       collectorMode = selectedCollectorMode;
       if (windowLabel === 'panel') {
@@ -411,31 +383,30 @@
           });
         }
       }
-      settingsStore.replace(toSettingsStoreState(appSettings));
       const [, loadedCapabilities, loadedUpdateState] = await Promise.all([
-        windowLabel === 'overlay'
-          ? traceAsync('loadPetPackage', loadPetPackage())
-          : // `list_pet_packages` is authorized for the panel only.
-            loadPetOptions(),
+        loadPetPackage(),
         gateway.getPlatformCapabilities().catch(() => null),
         // Seeded rather than waited on: a check that has not run yet reports
-        // `idle`, which renders no banner and never blocks startup.
+        // `idle`, which never blocks startup.
         windowLabel === 'panel'
           ? gateway.getUpdateState().catch(() => null)
           : Promise.resolve(null),
       ]);
-      if (!mounted || attempt !== startupAttempt) return;
+      if (stale(attempt)) return;
       platformCapabilities = loadedCapabilities;
       updateState = loadedUpdateState;
-      consume(states.claude);
-      consume(states.codex);
+      for (const provider of ORDER) consume(states[provider]);
       startupState = 'ready';
-      trace('startup:ready');
       void registerListeners(attempt);
-    } catch (error) {
-      trace('startup:error', error);
-      if (!mounted || attempt !== startupAttempt) return;
+    } catch {
+      if (stale(attempt)) return;
       cleanupListeners();
+      if (retriesLeft > 0) {
+        window.setTimeout(() => {
+          if (!stale(attempt)) void start(retriesLeft - 1);
+        }, STARTUP_RETRY_MS);
+        return;
+      }
       startupState = 'error';
     }
   };
@@ -458,40 +429,53 @@
   });
 
   $effect(() => {
+    if (startupState !== 'ready') return;
+    const poll = () =>
+      void gateway
+        .getHostMetrics()
+        .then((metrics) => {
+          hostMetrics = metrics;
+        })
+        .catch(() => undefined);
+    poll();
+    const timer = window.setInterval(poll, HOST_POLL_MS);
+    return () => window.clearInterval(timer);
+  });
+
+  $effect(() => {
+    applyAppearance(document.documentElement, appSettings.appearance);
+  });
+
+  // The native panel frame follows the rendered content height.
+  $effect(() => {
     if (
       windowLabel !== 'panel' ||
-      !panelShell ||
+      !panelContent ||
       typeof ResizeObserver === 'undefined'
     ) {
       return;
     }
     let lastHeight = 0;
     const resize = () => {
-      const height = Math.ceil(panelShell?.getBoundingClientRect().height ?? 0);
+      const height = Math.ceil(
+        panelContent?.getBoundingClientRect().height ?? 0,
+      );
       if (height <= 0 || height === lastHeight) return;
       lastHeight = height;
-      void gateway.resizePanel(height).catch((error) => {
+      void gateway.resizePanel(height).catch(() => {
         if (lastHeight === height) lastHeight = 0;
-        trace('panel-resize:error', error);
       });
     };
     const observer = new ResizeObserver(resize);
-    observer.observe(panelShell);
+    observer.observe(panelContent);
     return () => observer.disconnect();
   });
 
-  // Contract 짠7.1-4: the bubble self-dismisses after BUBBLE_DISMISS_MS. The
-  // timer is armed per bubble; a replacement bubble re-arms it via cleanup, and
-  // a manual dismiss simply leaves the pending timer to no-op on an empty
-  // policy. Only the overlay renders bubbles.
+  // The bubble self-dismisses at its deadline; a replacement re-arms the timer.
   $effect(() => {
     if (windowLabel !== 'overlay') return;
     const bubble = $interactionStore.bubblePolicy.bubble;
     if (!bubble) return;
-    // Expire against the deadline, not the wall clock at fire time: a timer that
-    // fires a millisecond early would leave the policy untouched, and since the
-    // policy returns the same reference the effect never re-arms ??the bubble
-    // would stick forever.
     const timer = window.setTimeout(
       () => interactionStore.expireBubble(bubble.expiresAt),
       Math.max(0, bubble.expiresAt - Date.now()),
@@ -499,152 +483,72 @@
     return () => window.clearTimeout(timer);
   });
 
-  // The pet surface can lose the end of a gesture: `startDragging()` gives the
-  // mouse loop to the window manager, and on Windows the accompanying
-  // `ReleaseCapture()` breaks the captured-element path outright. Without this
-  // net the drag latch stays set for the rest of the session, pinning the pet
-  // to bare `idle` and suppressing every bubble. Armed only while a gesture is
-  // open, so idle overlays add no listeners, and the registration happens once
-  // per gesture rather than once per move (`gestureOpen`).
-  $effect(() => {
-    if (windowLabel !== 'overlay' || !gestureOpen) return;
-    const end = () => endPointerInteraction();
-    const moved = (event: PointerEvent) => {
-      if (pointerButtonsReleased(event.buttons)) endPointerInteraction();
-    };
-    window.addEventListener('pointerup', end);
-    window.addEventListener('pointercancel', end);
-    window.addEventListener('pointermove', moved);
-    window.addEventListener('blur', end);
-    return () => {
-      window.removeEventListener('pointerup', end);
-      window.removeEventListener('pointercancel', end);
-      window.removeEventListener('pointermove', moved);
-      window.removeEventListener('blur', end);
-    };
+  const inputs = $derived<Record<Provider, ProviderInput>>({
+    claude: {
+      state: $providersStore.claude,
+      unavailableReason: unavailableReasons.claude,
+    },
+    codex: {
+      state: $providersStore.codex,
+      unavailableReason: unavailableReasons.codex,
+    },
+    antigravity: {
+      state: $providersStore.antigravity,
+      unavailableReason: unavailableReasons.antigravity,
+    },
   });
-
-  const panelProviders = $derived({
-    claude: toProviderPresentation($providersStore.claude, nowMs),
-    codex: toProviderPresentation($providersStore.codex, nowMs),
-  });
-  const primaryState = $derived($providersStore[appSettings.primaryProvider]);
-  const primaryPresentation = $derived(
-    toProviderPresentation(primaryState, nowMs),
-  );
-  const primaryUi = $derived(derivePetUiState(primaryState, nowMs));
-  const resolvedAnimation = $derived(
-    petPackage
-      ? resolvePetAnimation(
-          petPackage.manifest,
-          petPackage.assetBaseUrl,
-          requestedAnimationKey({
-            system: primaryUi.system,
-            mood: primaryUi.petMood,
-            dragging: $interactionStore.dragging,
-            draggingAvailable:
-              petPackage.manifest.states.dragging !== undefined,
-          }),
-        )
-      : null,
-  );
-  // The satellite is a display preference only: it never touches collection,
-  // notification routing, or the pet mood, and the big ring stays bound to the
-  // primary whatever the connection state is.
-  const satelliteProvider = $derived(
-    appSettings.ringMode === 'double'
-      ? secondaryProvider(appSettings.primaryProvider)
-      : null,
-  );
-  // Picked once per overlay instance. A `$derived` would reroll on every
-  // recompute and make the mark stutter between directions. The panel never
-  // renders a walker, so it never spends the roll; the mapping itself is a pure
-  // function in `orbitPath`, and the randomness stops here.
-  const walkDirection: OrbitDirection =
-    windowLabel === 'overlay' ? orbitDirection(Math.random()) : 'forward';
-  // A speech bubble has to share the overlay window with the pet, so the pet
-  // gives up width while one is up. This is the ceiling it drops to.
-  const TOAST_OVERLAY_PX = 152;
-  // The bubble's clamp belongs here rather than in CSS. The walkers'
-  // `offset-path` values are absolute pixels measured against the overlay box —
-  // CSS `path()` takes no percentages — so a width that the stylesheet narrows
-  // but `model.size` still reports at its old value would leave the marks
-  // orbiting circles the rings no longer occupy. One source of truth for the
-  // rendered width, and everything sized from it follows.
-  //
-  // Note this ceiling does not currently bind: since the satellite moved out,
-  // `OVERLAY_BOUNDS_FACTOR` already clamps below 152, so `Math.min` never
-  // reaches it. Kept because the reasoning above survives any geometry, and
-  // `App.test.ts` pins the ordering — if the clamp ever rises back past 152
-  // that assertion fails and the bubble path needs covering again.
-  const sizeCeiling = $derived(
-    $interactionStore.bubblePolicy.bubble
-      ? TOAST_OVERLAY_PX
-      : OVERLAY_WINDOW_PX,
-  );
-  // The overlay window is a fixed square (`tauri.conf.json`), so a manifest that
-  // declares something larger would simply be clipped. The walking mark reaches
-  // furthest out, in both ring modes, so clamp by that. Fall back to the window
-  // edge when no package has loaded.
-  const overlaySize = $derived(
-    Math.min(
-      OVERLAY_WINDOW_PX / OVERLAY_BOUNDS_FACTOR,
-      petPackage?.manifest.defaultSize.width ?? OVERLAY_WINDOW_PX,
-      sizeCeiling,
+  const rows = $derived(
+    buildRows(
+      inputs,
+      appSettings.selectedProviders,
+      appSettings.displayAs,
+      appSettings.antigravityGroup,
+      nowMs,
     ),
   );
-  const overlayModel = $derived<PetOverlayViewModel | null>(
-    resolvedAnimation
-      ? {
-          system: primaryPresentation.system,
-          stale: primaryPresentation.stale,
-          session: {
-            usedPercent: primaryPresentation.session.usedPercent,
-            severity: primaryPresentation.session.severity,
-          },
-          weekly: {
-            usedPercent: primaryPresentation.weekly.usedPercent,
-            severity: primaryPresentation.weekly.severity,
-          },
-          animation: resolvedAnimation,
-          petName:
-            petPackage?.manifest.displayName ?? appSettings.selectedPetId,
-          size: overlaySize,
-          satellite: satelliteProvider
-            ? {
-                provider: satelliteProvider,
-                providerName: PROVIDER_NAME[satelliteProvider],
-                system: panelProviders[satelliteProvider].system,
-                stale: panelProviders[satelliteProvider].stale,
-                session: {
-                  usedPercent:
-                    panelProviders[satelliteProvider].session.usedPercent,
-                  severity: panelProviders[satelliteProvider].session.severity,
-                },
-                weekly: {
-                  usedPercent:
-                    panelProviders[satelliteProvider].weekly.usedPercent,
-                  severity: panelProviders[satelliteProvider].weekly.severity,
-                },
-              }
-            : null,
-          orbit: {
-            provider: appSettings.primaryProvider,
-            providerName: PROVIDER_NAME[appSettings.primaryProvider],
-            direction: walkDirection,
-          },
-        }
-      : null,
+  const refreshing = $derived(
+    appSettings.selectedProviders.some(
+      (provider) => $providersStore.refreshing[provider],
+    ),
+  );
+  const host = $derived(hostItems(hostMetrics));
+  const updateView = $derived(
+    updateState ? updateViewModel(updateState, null, false) : null,
+  );
+  const os = $derived(platformCapabilities?.os ?? 'windows');
+  const hints = $derived(
+    Object.fromEntries(
+      ORDER.map((provider) => [
+        provider,
+        providerHint(
+          provider,
+          providerStatus(inputs[provider], nowMs),
+          inputs[provider].state.snapshot?.planType ?? null,
+        ),
+      ]),
+    ) as Record<Provider, string>,
+  );
+  const installed = $derived(
+    Object.fromEntries(
+      ORDER.map((provider) => [
+        provider,
+        providerStatus(inputs[provider], nowMs) !== 'not_installed',
+      ]),
+    ) as Record<Provider, boolean>,
+  );
+  const groups = $derived(
+    $providersStore.antigravity.snapshot?.groups ??
+      (appSettings.antigravityGroup ? [appSettings.antigravityGroup] : []),
   );
 
-  const changeSettings = (next: typeof $settingsStore) => {
-    settingsStore.replace(next);
+  const changeSettings = (patch: Partial<AppSettings>) => {
     const operation = settingsQueue
       .catch(() => undefined)
       .then(async () => {
-        let merged = { ...appSettings, ...next };
-        // The pet is chosen independently of the primary provider: changing
-        // one must never silently rewrite the other.
+        // Applied to what the previous write committed, not to the settings
+        // the control saw, so queued changes to different fields all survive.
+        const next = { ...appSettings, ...patch };
+        let merged = next;
         if (next.notificationsEnabled !== appSettings.notificationsEnabled) {
           notificationState = await serializeNotification((current) =>
             configureNotifications(
@@ -663,9 +567,6 @@
         try {
           appSettings = await gateway.updateSettings(merged);
           settingsSaveFailed = false;
-          // No overlay reload here: `changeSettings` only ever runs in the
-          // panel window (`update_settings` is panel-authorized). The overlay
-          // picks the change up through the `settings-updated` listener.
         } catch {
           const reconciled = await serializeNotification((current) =>
             configureNotifications(
@@ -678,193 +579,152 @@
           notificationDiagnostic = reconciled.diagnostic;
           settingsSaveFailed = true;
         }
-        settingsStore.replace(toSettingsStoreState(appSettings));
       });
     settingsQueue = operation.catch(() => undefined);
     return operation;
   };
-  // The single place the drag latch is released. `startDragging()` hands the
-  // mouse loop to the OS, so `pointerup` on the surface is not guaranteed to
-  // arrive ??every signal that proves the gesture ended routes through here.
-  const endPointerInteraction = () => {
-    pointer = null;
-    interactionStore.setDragging(false);
+
+  const refreshAll = () => {
+    for (const provider of appSettings.selectedProviders)
+      providersStore.requestRefresh(provider);
   };
-  const pointerDown = (event: PointerEvent) => {
-    // Last-resort recovery: if every release signal was swallowed by the OS
-    // drag loop, the next gesture still starts from a clean latch. This runs
-    // for every button — a right-click after a swallowed drop must still heal
-    // the stuck latch.
-    endPointerInteraction();
-    // Only the primary button opens a drag gesture: a right-click is the menu
-    // gesture, and a latch opened here would outlive the popup because the
-    // matching pointerup is consumed by the native menu.
-    if (event.button !== 0) return;
-    (
-      event.currentTarget as EventTarget & {
-        setPointerCapture?: (pointerId: number) => void;
-      }
-    ).setPointerCapture?.(event.pointerId);
-    pointer = beginPointer({ x: event.clientX, y: event.clientY });
-  };
-  const pointerMove = (event: PointerEvent) => {
-    if (!pointer) return;
-    if (pointerButtonsReleased(event.buttons)) {
-      endPointerInteraction();
-      return;
-    }
-    const wasDragging = pointer.dragging;
-    pointer = updatePointer(pointer, { x: event.clientX, y: event.clientY });
-    interactionStore.setDragging(pointer.dragging);
-    if (!wasDragging && pointer.dragging) void gateway.startDragging();
-  };
-  const pointerUp = (event: PointerEvent) => {
-    // Capture is released before the latch is consulted: a window-level signal
-    // may have already cleared `pointer`, and an early return here would leave
-    // the capture to the browser's implicit release.
-    const surface = event.currentTarget as EventTarget & {
-      hasPointerCapture?: (pointerId: number) => boolean;
-      releasePointerCapture?: (pointerId: number) => void;
-    };
-    if (surface.hasPointerCapture?.(event.pointerId)) {
-      surface.releasePointerCapture?.(event.pointerId);
-    }
-    endPointerInteraction();
-  };
-  const pointerCancel = (event: PointerEvent) => pointerUp(event);
 </script>
 
+{#snippet popoverBite()}
+  <BiteSprite
+    clip={biteMood(rows)}
+    size={36}
+    manifest={petPackage?.manifest ?? null}
+    assetBaseUrl={petPackage?.assetBaseUrl ?? ''}
+    {reducedMotion}
+  />
+{/snippet}
+
+{#snippet bubbleView()}
+  {#if $interactionStore.bubblePolicy.bubble}
+    <SpeechBubble
+      message={$interactionStore.bubblePolicy.bubble.message}
+      onDismiss={() => interactionStore.dismissBubble()}
+    />
+  {/if}
+{/snippet}
+
 <main
-  bind:this={panelShell}
   aria-label="CacheBite"
   class:panel={windowLabel === 'panel'}
   data-collector-mode-claude={collectorMode?.claude}
   data-collector-mode-codex={collectorMode?.codex}
-  data-platform={platformCapabilities?.os ?? 'linux'}
+  data-collector-mode-antigravity={collectorMode?.antigravity}
+  data-platform={os}
   data-window-label={windowLabel}
 >
-  <h1 class="visually-hidden">CacheBite</h1>
-  {#if startupState === 'loading'}
-    <p>CacheBite is starting</p>
-  {:else if startupState === 'error'}
-    <p role="alert">CacheBite could not start</p>
-    <button onclick={() => void start()}>Retry</button>
-  {:else if windowLabel === 'panel'}
-    {#if showSettings}
-      <div class="settings-view">
-        <button class="settings-back" onclick={() => (showSettings = false)}
-          >← Back</button
-        >
-        <SettingsPanel
-          settings={$settingsStore}
-          theme={themePreference}
+  <div class="content" bind:this={panelContent}>
+    <h1 class="visually-hidden">CacheBite</h1>
+    {#if startupState === 'loading'}
+      <p class="status">CacheBite is starting</p>
+    {:else if startupState === 'error'}
+      <p class="status" role="alert">CacheBite could not start</p>
+      <button onclick={() => void start()}>Retry</button>
+    {:else if windowLabel === 'panel'}
+      {#if showSettings}
+        <SettingsView
+          settings={appSettings}
+          {hints}
+          {installed}
+          {groups}
+          hotkeyLabel={hideShowHotkeyLabel(os)}
+          reorderKey={os === 'macos' ? 'Option' : 'Alt'}
           autostartAvailable={platformCapabilities?.autostart.status !==
             'unavailable'}
-          hideShowHotkeyLabel={hideShowHotkeyLabel(
-            platformCapabilities?.os ?? 'linux',
-          )}
-          hideShowHotkeyAvailable={platformCapabilities?.hide_show_hotkey
-            .status !== 'unavailable'}
-          pets={petOptions}
-          {availableUpdateVersion}
-          updateBusy={updateView?.busy ?? false}
-          onChange={(settings) => void changeSettings(settings)}
-          onThemeChange={changeTheme}
+          version={updateState?.currentVersion ?? ''}
+          updateLine={updateView?.settingsLine ?? 'Not checked yet'}
+          updateInstallable={updateView?.primaryAction === 'install' &&
+            updateView.primaryEnabled}
+          onChange={(patch) => void changeSettings(patch)}
+          onBack={() => (showSettings = false)}
+          onQuit={() => void gateway.quit()}
           onInstallUpdate={() => void gateway.installUpdate().catch(() => {})}
         />
-      </div>
+      {:else}
+        <Popover
+          copy={popoverCopy(rows, appSettings.displayAs, nowMs)}
+          {host}
+          volumes={volumeRows(hostMetrics?.volumes)}
+          bite={popoverBite}
+          onClose={() => void gateway.hidePanel()}
+          onRefresh={refreshAll}
+          onSettings={() => (showSettings = true)}
+        />
+      {/if}
+      {#if settingsSaveFailed}<p class="status" role="status">
+          Settings could not be saved
+        </p>{/if}
+      {#if platformCapabilities?.autostart.status === 'unavailable'}
+        <p class="status" role="status">
+          {platformCapabilities.autostart.reason}
+        </p>
+      {/if}
+      {#if notificationDiagnostic.status === 'permission_denied'}<p
+          class="status"
+          role="status"
+        >
+          Notification permission denied
+        </p>{/if}
+      {#if notificationDiagnostic.status === 'unavailable'}<p
+          class="status"
+          role="status"
+        >
+          {notificationDiagnostic.reason}
+        </p>{/if}
     {:else}
-      <UsagePanel
-        updateAvailable={availableUpdateVersion !== null}
-        providers={panelProviders}
-        primary={$settingsStore.primaryProvider}
-        refreshing={$providersStore.refreshing}
+      {#if petPackageError}
+        <p class="status" role="status">Pet package unavailable</p>
+      {/if}
+      <OverlayStage
+        {rows}
+        displayAs={appSettings.displayAs}
+        desktopStyle={appSettings.desktopStyle}
+        wander={appSettings.biteWander}
+        {host}
+        manifest={petPackage?.manifest ?? null}
+        assetBaseUrl={petPackage?.assetBaseUrl ?? ''}
+        {refreshing}
+        reset={resetSignal}
         {nowMs}
-        onClose={() => void gateway.hidePanel()}
-        onQuit={() => void gateway.quit()}
-        onSettings={() => (showSettings = true)}
-        onRefresh={(provider) => providersStore.requestRefresh(provider)}
-        onPrimary={(provider) =>
-          void changeSettings({ ...$settingsStore, primaryProvider: provider })}
+        bubble={$interactionStore.bubblePolicy.bubble ? bubbleView : undefined}
+        onOpenPanel={() => void gateway.openPanel().catch(() => {})}
+        onTogglePanel={() => void gateway.togglePanel().catch(() => {})}
+        onShowMenu={() => void gateway.showPetMenu().catch(() => {})}
+        onStartDrag={() => void gateway.startDragging().catch(() => {})}
+        onDraggingChange={(dragging) => {
+          if (!dragging) dragEndedAt = Date.now();
+          interactionStore.setDragging(dragging);
+        }}
+        fit={(size, bite, relayout) => gateway.fitOverlay(size, bite, relayout)}
+        onTray={(status) => void gateway.updateTray(status).catch(() => {})}
       />
+      {#if positionSaveFailed}<p class="status" role="status">
+          Window position could not be saved
+        </p>{/if}
     {/if}
-    {#if settingsSaveFailed}<p role="status">
-        Settings could not be saved
-      </p>{/if}
-    {#if platformCapabilities?.autostart.status === 'unavailable'}
-      <p role="status">{platformCapabilities.autostart.reason}</p>
-    {/if}
-    {#if platformCapabilities?.fullscreen_detection.status === 'unavailable'}
-      <p role="status">{platformCapabilities.fullscreen_detection.reason}</p>
-    {/if}
-    {#if notificationDiagnostic.status === 'permission_denied'}<p role="status">
-        Notification permission denied
-      </p>{/if}
-    {#if notificationDiagnostic.status === 'unavailable'}<p role="status">
-        {notificationDiagnostic.reason}
-      </p>{/if}
-  {:else}
-    <!-- The bubble narrows the pet through `overlaySize`, not through a class
-         hook here; this attribute is the state readout the tests assert on. -->
-    <div
-      class="overlay-stack"
-      data-toast-visible={Boolean($interactionStore.bubblePolicy.bubble)}
-    >
-      {#if overlayModel}
-        <PetOverlay
-          model={overlayModel}
-          onPointerDown={pointerDown}
-          onPointerMove={pointerMove}
-          onPointerUp={pointerUp}
-          onPointerCancel={pointerCancel}
-          onToggle={() => void gateway.togglePanel()}
-          onShowMenu={() => void gateway.showPetMenu()}
-        />
-      {:else if petPackageError}
-        <p role="status">Pet package unavailable</p>
-      {/if}
-      {#if $interactionStore.bubblePolicy.bubble}
-        <SpeechBubble
-          message={$interactionStore.bubblePolicy.bubble.message}
-          onDismiss={() => interactionStore.dismissBubble()}
-        />
-      {/if}
-    </div>
-    {#if positionSaveFailed}<p role="status">
-        Window position could not be saved
-      </p>{/if}
-  {/if}
+  </div>
 </main>
 
 <style>
-  .overlay-stack {
-    display: grid;
-    max-width: 100%;
+  main {
+    display: inline-block;
+    font-family: var(--cb-font);
+  }
+  /* A popover taller than the work area is cut to fit by the native side;
+     the window scrolls, and the content keeps its natural height. */
+  main.panel {
+    display: block;
     max-height: 100vh;
-    align-items: center;
-    justify-items: center;
-    gap: 44px;
+    overflow-y: auto;
   }
-  .settings-view {
-    display: grid;
-    gap: var(--space-3);
-    padding: var(--space-3) var(--space-4) var(--space-4);
-  }
-  .settings-back {
-    justify-self: start;
-    min-height: 2rem;
-    padding: 0 var(--space-3);
-    border: 1px solid transparent;
-    border-radius: 0.5rem;
-    background: transparent;
-    color: var(--color-text-muted);
-    font: inherit;
-    font-weight: 500;
-    cursor: pointer;
-  }
-  .settings-back:hover,
-  .settings-back:focus-visible {
-    border-color: var(--color-border);
-    color: var(--color-text);
+  .status {
+    margin: 4px 0;
+    font-size: 12px;
+    color: var(--cb-secondary);
   }
 </style>

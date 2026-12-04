@@ -2,7 +2,7 @@
 
 ## Purpose
 
-CacheBite is a cross-platform floating desktop pet that reports Claude and Codex subscription usage. It targets Windows, macOS, and Linux from one codebase while producing a native package for each operating system.
+CacheBite is a cross-platform floating desktop pet (Bite) that reports Claude, Codex and Antigravity subscription usage and the host's CPU, RAM and disk load. It targets Windows, macOS, and Linux from one codebase while producing a native package for each operating system.
 
 The first release shows provider-calculated five-hour and weekly usage, remains above normal application windows, hides over full-screen applications, and stays where the user drags it.
 
@@ -10,7 +10,8 @@ The first release shows provider-calculated five-hour and weekly usage, remains 
 
 The initial release includes:
 
-- Claude and Codex personal or business subscription usage when the installed CLI exposes compatible authentication.
+- Claude, Codex and Antigravity subscription usage when the installed CLI exposes compatible authentication; the user selects one to three providers in order.
+- Host CPU, RAM and disk: a summary on the overlay, per-volume details in the popover.
 - Five-hour and weekly utilization percentages and reset times.
 - A transparent, frameless, always-on-top pet window.
 - Manual dragging with position persistence and monitor-boundary recovery.
@@ -24,8 +25,8 @@ The initial release does not include:
 - Browser-cookie extraction or web-page scraping.
 - API billing analytics for Anthropic Console or OpenAI Platform organizations.
 - Uploading credentials, prompts, source code, or session contents.
-- Movement around the desktop; only the pet animation moves within its fixed window.
-- A bundled pet design. Visual assets are supplied independently through the asset contract.
+- Movement around the desktop; Bite walks only inside its home zone within the overlay window.
+- A pet picker. v2 bundles Bite alone; retired packages are removed on upgrade.
 
 ## Technology
 
@@ -70,6 +71,9 @@ Pet UI
       -> normalized usage service
           -> Claude collector
           -> Codex collector
+          -> Antigravity collector (`agy usage --json`)
+      -> host metrics sampler
+      -> tray mirror (Minimal style only)
       -> window controller
           -> Windows adapter
           -> macOS adapter
@@ -128,11 +132,11 @@ Rules that hold regardless of platform:
 
 ## Usage model
 
-Both collectors produce the same normalized snapshot:
+Every collector produces the same normalized snapshot:
 
 ```text
 ProviderUsageSnapshot
-  provider: claude | codex
+  provider: claude | codex | antigravity
   plan_type: optional string
   session: optional UsageWindow
   weekly: optional UsageWindow
@@ -147,6 +151,17 @@ UsageWindow
 ```
 
 Provider-calculated utilization is authoritative. CacheBite does not derive subscription quota from locally counted input and output tokens because provider plans may weight models, caching, and tasks differently.
+
+Antigravity reports usage per model group; the selected group's 5-hour and weekly buckets map onto `session`/`weekly`. Only group names cross the IPC boundary, never account identifiers.
+
+### v2 selection and presentation
+
+Settings (schema v8) hold `selected_providers` (one to three, ordered, never empty), `antigravity_group`, `display_as` (`remaining`/`used`), `desktop_style` (`compact`/`full`/`minimal`), `appearance` and `bite_wander`. The renderer's `state/usageModel.ts` turns provider states into one row per selected provider and derives everything else from those rows:
+
+- **Tightest limit** — the most-used window across every row with numbers; ties keep the earlier row. It drives the Compact capsule, the Minimal badge, the tray and Bite's mood (≥ 70 % used warns, ≥ 90 % is critical, no data sleeps).
+- **Colour follows the share used; the number follows `display_as`.** These are display preferences: none of them reaches collection, refresh scheduling or notification routing.
+- **No-quota vs not-installed.** The engine folds both into `unavailable`; the renderer separates them with `unavailable_reason`. A provider whose CLI is not installed is hidden, unless that would leave no row.
+- **No data at all.** While any provider is still loading the capsule reads `Checking…`; once none is loading and none has numbers it names the first provider's state (`Claude · Sign in needed`, `Open for details`).
 
 ## Claude collection
 
@@ -231,10 +246,12 @@ Direct provider endpoints are internal CLI contracts rather than stable public s
 - Retain the last successful snapshot for up to 30 minutes.
 - Mark retained data as stale and show its capture time.
 - Drop expired data after the stale window instead of presenting it as current.
-- Preserve independent state for Claude and Codex so one provider's failure does not hide the other.
+- Preserve independent state per provider so one provider's failure does not hide the others.
 - Treat missing CLI installation or sign-in as unavailable, not as an application error.
 
 ### v1.1 bounded usage history
+
+v2 keeps recording history but exposes no IPC for it and draws no graph; `get_history` was removed. The store, its migration and its retention rules below stay in force so a later surface can read them.
 
 Usage history is a versioned, local engineering cache rather than a claim about a
 provider's billing contract. It records successful, fresh samples only. A sample is
@@ -269,13 +286,23 @@ register_start_at_login
 
 Full-screen detection hides the pet over games, video, and other exclusive full-screen applications. The first release does not attempt to overlay exclusive full-screen content.
 
+### v2 desktop styles and placement
+
+- **Desktop style.** Compact (Bite beside a capsule that opens into a card), Full (a widget with one column per provider, 220/240/360 px wide for 1/2/3 providers, snapped to a work-area corner within 24 px), Minimal (Bite in a 240 px glow with a badge past 70 % used, plus the tray mirror). Sizes and copy come from the design artifact.
+- **Overlay fit.** The renderer measures its surface and calls `fit_overlay(width, height, bite)`. `window::fit_keeping_anchor` resizes the window so Bite keeps its screen position; moves that do not change the size, such as walking, need no correction. When the sides flip (Bite dropped past the screen midpoint) the renderer measures again and sends `relayout: true`, so Bite stays where it was dropped. Only moves during or just after a user drag persist the window position; layout moves never do.
+- **Popover placement.** `window::place_toward_center` opens the popover beside Bite (or the tray icon) toward the screen centre, flips and clamps it inside the work area with an 8 px margin, and never narrows it. The renderer reports its content's natural height through `resize_panel`; measuring the window instead would ratchet the height upward. The window scrolls whatever does not fit.
+- **Gestures.** A single click calls `open_panel` (open-only), a double-click `toggle_panel`, a tray click toggles the popover beside the icon, a right-click asks for the native pet menu.
+- **Tray.** Present only in the Minimal style. macOS shows the number as the menu-bar title; Windows shows it in the tooltip because its tray cannot draw text. `update_tray` bounds the title to 8 and the tooltip to 64 characters and rejects control characters. Where no tray host exists (Linux without an indicator) the failure is logged and Bite's own click still opens the popover. Tauri delivers no tray clicks on Linux, so the tray carries a menu (Show / hide usage, Quit). Leaving Minimal stops the refresh spinner.
+- **Refresh signal.** The native side emits `provider-refreshing` when a refresh starts, so the overlay can show Bite nibbling and the capsule spinner while only the popover starts refreshes.
+- **Startup.** The config windows load while setup is still building collectors, and the state their first reads need is managed only at its end. The renderer therefore retries a rejected startup read briefly (10 × 300 ms) before it shows `CacheBite could not start`.
+
 Linux support targets X11 and Wayland where the compositor permits the required behavior. Unsupported Wayland capabilities degrade visibly: CacheBite reports the unavailable feature rather than silently pretending it is active.
 
 ## Asset contract
 
-The visual package is independent of the application core. A pet package contains a manifest plus GIF, WebP, or sprite-sheet assets. The manifest declares the pet identifier, display name, default size, animation source, frame timing when required, and optional states.
+The visual package is independent of the application core. A pet package contains a manifest plus frame images; the manifest declares the pet identifier, display name, default size, each animation's frames and timing, and optional states. A valid `idle` animation is required, and the asset protocol scope is limited to `$APPDATA/pets/*/frames/*.png`.
 
-The first implementation must render one idle animation. Additional usage-driven animations can be added without changing collector or window interfaces.
+v2 ships Bite: `scripts/build-pet-packages.py` cuts the source sheets under `docs/UI-plan/assets/pet/bite` into 87 frames and 11 named clips (`idle`, `walk_left`, `walk_right`, `sit`, `sleep`, `nibble`, `happy`, `click`, `drag`, `warn`, `critical`) and generates the tray icons. `docs/UI-plan/` is source only and never bundled directly. Which clip plays is renderer policy (`motion/biteMotion.ts`); `click`, `happy` and `nibble` play once.
 
 ## Packaging
 
@@ -291,7 +318,7 @@ Unit tests cover response normalization, field variants, invalid payloads, reset
 
 Integration tests use local mock HTTP servers and fake Claude/Codex executables. They verify headers without recording secret values, RPC handshakes, PTY timeouts, malformed output, missing credentials, and provider isolation.
 
-UI tests verify dragging, persisted position, stale and unavailable states, and animation loading. Platform smoke tests run on Windows, macOS, Linux X11, and at least one Wayland compositor. Packaging tests install, launch, and uninstall each produced artifact.
+UI tests verify dragging, persisted position, stale and unavailable states, and animation loading. The renderer E2E (`tests/e2e/renderer.spec.ts`, fixture gateway) checks each desktop style with 1, 2 and 3 providers, the Compact card width, offline dimming, first launch, the Minimal badge, Korean line breaking and the popover's five states. The native E2E (`tests/e2e/native.spec.ts`) drives the real binary: overlay startup, the per-window allowlist in both directions, input validation for `fit_overlay` and `update_tray`, provider counts 1/2/3 and the Full/Minimal sizes in the fixture composition, the update states in Settings, and the credential-free production composition. Platform smoke tests run on Windows, macOS, Linux X11, and at least one Wayland compositor. Packaging tests install, launch, and uninstall each produced artifact.
 
 No test contacts production Anthropic or OpenAI endpoints by default.
 

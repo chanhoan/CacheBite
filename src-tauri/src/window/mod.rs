@@ -63,15 +63,17 @@ pub enum WindowCommand {
 pub enum NativeCommand {
     GetCollectorMode,
     GetProviderStates,
+    GetHostMetrics,
     GetSettings,
-    GetHistory,
     GetPetPackage,
-    ListPetPackages,
     GetPlatformCapabilities,
     SavePosition,
     RefreshProvider,
     UpdateSettings,
     TogglePanel,
+    OpenPanel,
+    FitOverlay,
+    UpdateTray,
     ShowPetMenu,
     ResizePanel,
     HidePanel,
@@ -87,21 +89,27 @@ pub fn command_allowed(window_label: &str, command: NativeCommand) -> bool {
             command,
             NativeCommand::GetCollectorMode
                 | NativeCommand::GetProviderStates
+                | NativeCommand::GetHostMetrics
                 | NativeCommand::GetSettings
                 | NativeCommand::GetPetPackage
                 | NativeCommand::GetPlatformCapabilities
                 | NativeCommand::SavePosition
                 | NativeCommand::TogglePanel
                 | NativeCommand::ShowPetMenu
+                // Bite's own gestures and footprint: a click opens the popover,
+                // the measured content sizes the window, and Minimal's tightest
+                // limit is mirrored to the tray.
+                | NativeCommand::OpenPanel
+                | NativeCommand::FitOverlay
+                | NativeCommand::UpdateTray
         ),
         "panel" => matches!(
             command,
             NativeCommand::GetCollectorMode
                 | NativeCommand::GetProviderStates
+                | NativeCommand::GetHostMetrics
                 | NativeCommand::GetSettings
-                | NativeCommand::GetHistory
                 | NativeCommand::GetPetPackage
-                | NativeCommand::ListPetPackages
                 | NativeCommand::GetPlatformCapabilities
                 | NativeCommand::RefreshProvider
                 | NativeCommand::UpdateSettings
@@ -369,7 +377,11 @@ pub fn panel_position(
     let displays = adapter.displays()?;
     let display = nearest_display(Point { x: pet.x, y: pet.y }, &displays)
         .ok_or(PlatformError::OperationFailed)?;
-    Ok(anchor_panel(pet, panel, display.bounds, gap))
+    let placed = place_toward_center(pet, panel, display.bounds, gap, PLACEMENT_MARGIN).rect;
+    Ok(Point {
+        x: placed.x,
+        y: placed.y,
+    })
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -462,24 +474,246 @@ pub fn clamp_window(position: Point, size: Size, displays: &[Display]) -> Option
     Some(clamp_to_rect(position, size, display.bounds))
 }
 
-/// Anchors the panel beside the pet.
+/// Gap kept between any v2 surface and the work-area edge (Placement rule 4),
+/// in logical pixels. Callers scale it by the monitor factor.
+pub const PLACEMENT_MARGIN: f64 = 8.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HorizontalSide {
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerticalSide {
+    Up,
+    Down,
+}
+
+/// Where a surface landed and which way it opened from its anchor.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Placement {
+    pub rect: Rect,
+    pub horizontal: HorizontalSide,
+    pub vertical: VerticalSide,
+}
+
+/// Opens a surface beside `anchor`, toward the middle of the work area
+/// (Placement rules 2–4).
 ///
-/// Horizontally the panel sits to the right of the pet, flipping to the left
-/// when it would overflow. Vertically it centres on the pet: top-aligning
-/// pushes the panel past the bottom edge for a pet parked low on the screen,
-/// which clamping can only resolve by pinning it flush against that edge.
+/// An anchor in the left half opens to its right, in the bottom half upward.
+/// When the preferred side lacks room for the full size the surface flips to
+/// the other side; when neither fits it is clamped inside the work area less
+/// `margin`. The width is never reduced — the design size is the minimum — but
+/// a surface taller than the usable height is cut to it, and the renderer
+/// scrolls inside.
 ///
 /// `work_area` must be the usable region — the monitor minus taskbar, dock and
-/// menu bar — not the full resolution. The result is clamped inside it.
-pub fn anchor_panel(pet: Rect, panel: Size, work_area: Rect, gap: f64) -> Point {
-    let right = pet.x + pet.width + gap;
-    let x = if right + panel.width <= work_area.x + work_area.width {
-        right
+/// menu bar — not the full resolution.
+pub fn place_toward_center(
+    anchor: Rect,
+    size: Size,
+    work_area: Rect,
+    gap: f64,
+    margin: f64,
+) -> Placement {
+    let inner = inset(work_area, margin);
+    let height = size.height.min(inner.height);
+    let width = size.width;
+    let right_x = anchor.x + anchor.width + gap;
+    let left_x = anchor.x - gap - width;
+    let fits_right = right_x + width <= inner.x + inner.width;
+    let fits_left = left_x >= inner.x;
+    let horizontal = if keeps_first(center_x(anchor) < center_x(inner), fits_right, fits_left) {
+        HorizontalSide::Right
     } else {
-        pet.x - gap - panel.width
+        HorizontalSide::Left
     };
-    let y = pet.y + (pet.height - panel.height) / 2.0;
-    clamp_to_rect(Point { x, y }, panel, work_area)
+    let up_y = anchor.y + anchor.height - height;
+    let down_y = anchor.y;
+    let fits_up = up_y >= inner.y;
+    let fits_down = down_y + height <= inner.y + inner.height;
+    let vertical = if keeps_first(center_y(anchor) >= center_y(inner), fits_up, fits_down) {
+        VerticalSide::Up
+    } else {
+        VerticalSide::Down
+    };
+    let x = match horizontal {
+        HorizontalSide::Right => right_x,
+        HorizontalSide::Left => left_x,
+    };
+    let y = match vertical {
+        VerticalSide::Up => up_y,
+        VerticalSide::Down => down_y,
+    };
+    finish(x, y, width, height, inner, horizontal, vertical)
+}
+
+/// Resizes the overlay around Bite: Bite keeps its place on screen and the
+/// rest of the content extends wherever the renderer laid it out.
+///
+/// `previous` and `next` are Bite's rect relative to the window before and
+/// after the layout change, in physical pixels. When the window changes size
+/// the origin moves by the difference, so a layout that shifts Bite inside the
+/// window (the Compact card dropping its walking room) does not shift it on
+/// screen. When the size is unchanged — Bite walked inside a fixed window — the
+/// origin stays put, or the window would follow Bite and the walk would show
+/// as the capsule sliding instead.
+///
+/// The returned sides tell the renderer which way to lay the content out
+/// next: toward the work-area centre from Bite (Placement rules 2 and 5).
+/// Anything still outside the work area is clamped (rule 4).
+pub fn fit_keeping_anchor(
+    window: Rect,
+    previous: Option<Rect>,
+    next: Rect,
+    size: Size,
+    work_area: Rect,
+    margin: f64,
+) -> Placement {
+    fit_overlay_rect(window, previous, next, size, work_area, margin, false)
+}
+
+/// Like [`fit_keeping_anchor`], for the renderer's re-layout after the sides
+/// flipped (Bite dropped past the screen midpoint). The window size is often
+/// unchanged, yet Bite moved to the capsule's other side, so the origin always
+/// follows: unlike a walk, this move is the layout's, not Bite's.
+pub fn relayout_keeping_anchor(
+    window: Rect,
+    previous: Option<Rect>,
+    next: Rect,
+    size: Size,
+    work_area: Rect,
+    margin: f64,
+) -> Placement {
+    fit_overlay_rect(window, previous, next, size, work_area, margin, true)
+}
+
+fn fit_overlay_rect(
+    window: Rect,
+    previous: Option<Rect>,
+    next: Rect,
+    size: Size,
+    work_area: Rect,
+    margin: f64,
+    relayout: bool,
+) -> Placement {
+    let inner = inset(work_area, margin);
+    let resized =
+        (size.width - window.width).abs() >= 1.0 || (size.height - window.height).abs() >= 1.0;
+    let (x, y) = match previous {
+        Some(previous) if resized || relayout => (
+            window.x + previous.x - next.x,
+            window.y + previous.y - next.y,
+        ),
+        _ => (window.x, window.y),
+    };
+    let anchor = Rect {
+        x: x + next.x,
+        y: y + next.y,
+        width: next.width,
+        height: next.height,
+    };
+    let horizontal = if center_x(anchor) < center_x(inner) {
+        HorizontalSide::Right
+    } else {
+        HorizontalSide::Left
+    };
+    let vertical = if center_y(anchor) >= center_y(inner) {
+        VerticalSide::Up
+    } else {
+        VerticalSide::Down
+    };
+    finish(
+        x,
+        y,
+        size.width,
+        size.height.min(inner.height),
+        inner,
+        horizontal,
+        vertical,
+    )
+}
+
+/// Docks a dropped Full widget: an edge within `threshold` of the work area
+/// (less `margin`) snaps flush to it, each axis on its own, so dropping near a
+/// corner lands in the corner (Style-Full: "24px 안으로 끌면 자석처럼 붙음").
+pub fn snap_to_corner(window: Rect, work_area: Rect, threshold: f64, margin: f64) -> Point {
+    let inner = inset(work_area, margin);
+    let snap = |start: f64, length: f64, lower: f64, extent: f64| {
+        let upper = lower + extent - length;
+        if start - lower <= threshold {
+            lower
+        } else if upper - start <= threshold {
+            upper
+        } else {
+            start
+        }
+    };
+    Point {
+        x: snap(window.x, window.width, inner.x, inner.width),
+        y: snap(window.y, window.height, inner.y, inner.height),
+    }
+}
+
+/// Picks between two opposite sides: the preferred one unless only the other
+/// fits. When neither fits the preference stands and clamping takes over.
+fn keeps_first(prefers_first: bool, fits_first: bool, fits_second: bool) -> bool {
+    if prefers_first {
+        fits_first || !fits_second
+    } else {
+        fits_first && !fits_second
+    }
+}
+
+fn finish(
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    inner: Rect,
+    horizontal: HorizontalSide,
+    vertical: VerticalSide,
+) -> Placement {
+    let size = Size { width, height };
+    let clamped = clamp_to_rect(Point { x, y }, size, inner);
+    Placement {
+        rect: Rect {
+            x: clamped.x,
+            y: clamped.y,
+            width,
+            height,
+        },
+        horizontal,
+        vertical,
+    }
+}
+
+/// `rect` shrunk by `margin` on every side. A margin the rect cannot afford is
+/// dropped rather than producing a negative extent.
+fn inset(rect: Rect, margin: f64) -> Rect {
+    if !(margin.is_finite() && margin > 0.0)
+        || rect.width <= margin * 2.0
+        || rect.height <= margin * 2.0
+    {
+        return rect;
+    }
+    Rect {
+        x: rect.x + margin,
+        y: rect.y + margin,
+        width: rect.width - margin * 2.0,
+        height: rect.height - margin * 2.0,
+    }
+}
+
+fn center_x(rect: Rect) -> f64 {
+    rect.x + rect.width / 2.0
+}
+
+fn center_y(rect: Rect) -> f64 {
+    rect.y + rect.height / 2.0
 }
 
 fn clamp_to_rect(position: Point, size: Size, bounds: Rect) -> Point {

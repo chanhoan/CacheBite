@@ -35,7 +35,7 @@ describe('desktop content security policy', () => {
       shadow: false,
     });
     expect(panel).toMatchObject({
-      width: 380,
+      width: 340,
       transparent: true,
       decorations: false,
       resizable: false,

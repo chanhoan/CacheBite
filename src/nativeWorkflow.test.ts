@@ -186,10 +186,9 @@ describe('native production-composition spec', () => {
     expect(
       productionCase.indexOf('showPanelFromOverlayWindow()'),
     ).toBeGreaterThanOrEqual(0);
-    // Anchored on the first panel query in the case. The tab strip it used to
-    // point at is gone; the provider column is what the spec now reaches for.
+    // Anchored on the first panel query in the case: the v2 popover tile.
     expect(productionCase.indexOf('showPanelFromOverlayWindow()')).toBeLessThan(
-      productionCase.indexOf('$(\'[data-provider="claude"]\')'),
+      productionCase.indexOf(`$('section[aria-label="Claude usage"]')`),
     );
   });
 
@@ -290,13 +289,13 @@ describe('updater release automation', () => {
     expect(workflow).toContain('CACHEBITE_E2E_UPDATE: failed');
   });
 
-  it('keeps failed updates out of Settings while preserving the failed smoke path', () => {
+  it('offers no install for a failed update while preserving the failed smoke path', () => {
     expect(nativeSpec).toContain("if (expectedUpdate === 'failed')");
-    expect(nativeSpec).toContain(
-      "await expect($('.update-available-row')).not.toExist();",
-    );
-    expect(nativeSpec).toContain(
-      "await expect($('button=Check for updates')).not.toExist();",
+    const failedCase =
+      nativeSpec.split("if (expectedUpdate === 'failed')")[1] ?? '';
+    expect(failedCase).toContain("expect.stringContaining('Update failed')");
+    expect(failedCase).toContain(
+      "await expect($('button.update')).not.toExist();",
     );
   });
 

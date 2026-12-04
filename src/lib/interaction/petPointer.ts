@@ -39,3 +39,21 @@ export function updatePointer(
 export function pointerButtonsReleased(buttons: number): boolean {
   return buttons === 0;
 }
+
+/** Two clicks on Bite within this window are a double-click, not two clicks. */
+export const DOUBLE_CLICK_MS = 300;
+
+/**
+ * Whether a click completes a double-click. A single click's action (pin the
+ * Compact card, open the popover) waits out `DOUBLE_CLICK_MS` so a
+ * double-click — the popover toggle — does not also fire it; the `click` clip
+ * itself plays at once either way.
+ */
+export function classifyClick(
+  lastClickAt: number | null,
+  now: number,
+): 'single-pending' | 'double' {
+  return lastClickAt !== null && now - lastClickAt <= DOUBLE_CLICK_MS
+    ? 'double'
+    : 'single-pending';
+}

@@ -87,183 +87,279 @@ fn chooses_nearest_display_and_handles_oversized_windows() {
     );
 }
 
+fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
+    Rect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+/// 1920x1080 with a 48px taskbar leaves a 1032px work area.
+const WORK_AREA: Rect = Rect {
+    x: 0.0,
+    y: 0.0,
+    width: 1920.0,
+    height: 1032.0,
+};
+const POPOVER: Size = Size {
+    width: 340.0,
+    height: 600.0,
+};
+
+/// The five spots on the Placement artboard: each opens toward the middle.
 #[test]
-fn panel_anchor_flips_then_clamps_inside_display() {
-    let bounds = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 800.0,
-        height: 600.0,
-    };
-    let pet = Rect {
-        x: 700.0,
-        y: 550.0,
-        width: 80.0,
-        height: 60.0,
-    };
-    assert_eq!(
-        anchor_panel(
-            pet,
-            Size {
-                width: 300.0,
-                height: 240.0
-            },
-            bounds,
-            8.0
+fn popover_opens_toward_the_screen_centre_from_every_corner() {
+    let cases = [
+        // (Bite, expected origin, horizontal, vertical)
+        (
+            rect(40.0, 900.0, 76.0, 76.0),
+            (128.0, 376.0),
+            HorizontalSide::Right,
+            VerticalSide::Up,
         ),
-        Point { x: 392.0, y: 360.0 }
+        (
+            rect(1800.0, 900.0, 76.0, 76.0),
+            (1448.0, 376.0),
+            HorizontalSide::Left,
+            VerticalSide::Up,
+        ),
+        (
+            rect(40.0, 40.0, 76.0, 76.0),
+            (128.0, 40.0),
+            HorizontalSide::Right,
+            VerticalSide::Down,
+        ),
+        (
+            rect(1800.0, 40.0, 76.0, 76.0),
+            (1448.0, 40.0),
+            HorizontalSide::Left,
+            VerticalSide::Down,
+        ),
+    ];
+    for (bite, (x, y), horizontal, vertical) in cases {
+        let placed = place_toward_center(bite, POPOVER, WORK_AREA, 12.0, PLACEMENT_MARGIN);
+        assert_eq!(placed.rect, rect(x, y, 340.0, 600.0), "Bite at {bite:?}");
+        assert_eq!(placed.horizontal, horizontal);
+        assert_eq!(placed.vertical, vertical);
+    }
+}
+
+#[test]
+fn popover_with_no_room_on_either_side_is_clamped_inside_the_margin() {
+    let small = rect(0.0, 0.0, 800.0, 600.0);
+    let placed = place_toward_center(
+        rect(300.0, 500.0, 60.0, 60.0),
+        Size {
+            width: 500.0,
+            height: 240.0,
+        },
+        small,
+        12.0,
+        PLACEMENT_MARGIN,
     );
+    // Neither 372 + 500 nor 300 - 12 - 500 fits, so the preferred right side
+    // stands and the clamp pulls it back to 800 - 8 - 500.
+    assert_eq!(placed.rect, rect(292.0, 320.0, 500.0, 240.0));
+    assert_eq!(placed.horizontal, HorizontalSide::Right);
 }
 
-/// 1920x1080 with a 48px taskbar leaves a 1032px work area. A 380x520 panel
-/// anchored to a pet parked at the bottom must not slide under the taskbar.
+/// A popover taller than the work area keeps its width and is cut to the usable
+/// height, starting at the top margin, so the renderer scrolls inside it.
 #[test]
-fn panel_anchor_keeps_panel_above_taskbar_for_bottom_pet() {
-    let work_area = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1920.0,
-        height: 1032.0,
-    };
-    let pet = Rect {
-        x: 100.0,
-        y: 800.0,
-        width: 240.0,
-        height: 240.0,
-    };
-    let panel = Size {
-        width: 380.0,
-        height: 520.0,
-    };
-
-    let anchored = anchor_panel(pet, panel, work_area, 12.0);
-
-    assert_eq!(anchored, Point { x: 352.0, y: 512.0 });
-    assert!(anchored.y + panel.height <= work_area.y + work_area.height);
+fn oversized_popover_keeps_its_width_and_shrinks_to_the_usable_height() {
+    let placed = place_toward_center(
+        rect(100.0, 800.0, 76.0, 76.0),
+        Size {
+            width: 340.0,
+            height: 1200.0,
+        },
+        WORK_AREA,
+        12.0,
+        PLACEMENT_MARGIN,
+    );
+    assert_eq!(placed.rect, rect(188.0, 8.0, 340.0, 1016.0));
 }
 
-/// With room to spare the panel centres on the pet and is never clamped.
-/// Top-aligning would yield y=400 here, so this pins down which policy is live.
+/// A secondary display left of the primary has negative coordinates; the
+/// halves are measured against that display, not against the origin.
 #[test]
-fn panel_anchor_centers_vertically_on_pet_when_space_allows() {
-    let work_area = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1920.0,
-        height: 1032.0,
+fn popover_placement_works_on_a_display_with_negative_coordinates() {
+    let left_display = rect(-1920.0, 0.0, 1920.0, 1032.0);
+    let placed = place_toward_center(
+        rect(-100.0, 900.0, 76.0, 76.0),
+        POPOVER,
+        left_display,
+        12.0,
+        PLACEMENT_MARGIN,
+    );
+    assert_eq!(placed.rect, rect(-452.0, 376.0, 340.0, 600.0));
+    assert_eq!(placed.horizontal, HorizontalSide::Left);
+    assert_eq!(placed.vertical, VerticalSide::Up);
+}
+
+/// macOS starts the work area below the menu bar; a top-left Bite opens down
+/// from its own top edge and never above y=25 + margin.
+#[test]
+fn popover_stays_below_the_menu_bar() {
+    let mac = rect(0.0, 25.0, 1440.0, 875.0);
+    let placed = place_toward_center(
+        rect(10.0, 20.0, 76.0, 76.0),
+        POPOVER,
+        mac,
+        12.0,
+        PLACEMENT_MARGIN,
+    );
+    assert_eq!(placed.rect.y, 33.0);
+}
+
+#[test]
+fn side_choice_keeps_the_preference_unless_only_the_other_side_fits() {
+    assert!(keeps_first(true, true, true));
+    assert!(!keeps_first(true, false, true));
+    assert!(keeps_first(true, false, false));
+    assert!(!keeps_first(false, true, true));
+    assert!(keeps_first(false, true, false));
+    assert!(!keeps_first(false, false, false));
+}
+
+/// Real-device regression (150 % display): opening the Compact card drops
+/// Bite's 32 px walking room, which moved Bite 48 physical px on screen. The
+/// window must move instead so Bite stays exactly where it was.
+#[test]
+fn opening_the_compact_card_keeps_bite_in_place_on_screen() {
+    let scale = 1.5;
+    let collapsed = rect(40.0, 960.0, 294.0 * scale, 52.0 * scale);
+    let bite_before = rect(32.0 * scale, 0.0, 52.0 * scale, 52.0 * scale);
+    // Expanded: Bite at the window's left edge, at the bottom of a card that
+    // grew upward.
+    let bite_after = rect(0.0, 278.0 * scale, 52.0 * scale, 52.0 * scale);
+    let size = Size {
+        width: 354.0 * scale,
+        height: 330.0 * scale,
     };
-    let pet = Rect {
-        x: 800.0,
-        y: 400.0,
-        width: 240.0,
-        height: 240.0,
-    };
+    let placed = fit_keeping_anchor(
+        collapsed,
+        Some(bite_before),
+        bite_after,
+        size,
+        rect(0.0, 0.0, 2880.0, 1548.0),
+        PLACEMENT_MARGIN * scale,
+    );
+    let bite_on_screen = |window: Rect, bite: Rect| (window.x + bite.x, window.y + bite.y);
     assert_eq!(
-        anchor_panel(
-            pet,
-            Size {
-                width: 380.0,
-                height: 520.0
-            },
-            work_area,
-            12.0
-        ),
+        bite_on_screen(placed.rect, bite_after),
+        bite_on_screen(collapsed, bite_before)
+    );
+    assert_eq!(placed.horizontal, HorizontalSide::Right);
+    assert_eq!(placed.vertical, VerticalSide::Up);
+
+    // Collapsing reverses it exactly.
+    let back = fit_keeping_anchor(
+        placed.rect,
+        Some(bite_after),
+        bite_before,
+        Size {
+            width: collapsed.width,
+            height: collapsed.height,
+        },
+        rect(0.0, 0.0, 2880.0, 1548.0),
+        PLACEMENT_MARGIN * scale,
+    );
+    assert_eq!(back.rect, collapsed);
+}
+
+/// A walk moves Bite inside a window of unchanged size: the window must stay,
+/// or Bite would appear frozen while the capsule slid.
+#[test]
+fn a_walk_inside_a_fixed_window_does_not_move_the_window() {
+    let window = rect(500.0, 900.0, 294.0, 52.0);
+    let placed = fit_keeping_anchor(
+        window,
+        Some(rect(32.0, 0.0, 52.0, 52.0)),
+        rect(10.0, 0.0, 52.0, 52.0),
+        Size {
+            width: 294.0,
+            height: 52.0,
+        },
+        WORK_AREA,
+        PLACEMENT_MARGIN,
+    );
+    assert_eq!(placed.rect, window);
+}
+
+/// Dropping Compact past the screen midpoint flips the capsule to Bite's other
+/// side without resizing; the re-layout must still keep Bite where it was let go.
+#[test]
+fn a_relayout_after_the_sides_flip_keeps_bite_on_screen() {
+    let window = rect(1200.0, 900.0, 354.0, 52.0);
+    let before = rect(0.0, 0.0, 52.0, 52.0);
+    let after = rect(302.0, 0.0, 52.0, 52.0);
+    let size = Size {
+        width: 354.0,
+        height: 52.0,
+    };
+    let placed = relayout_keeping_anchor(
+        window,
+        Some(before),
+        after,
+        size,
+        WORK_AREA,
+        PLACEMENT_MARGIN,
+    );
+    assert_eq!(placed.rect.x + after.x, window.x + before.x);
+    assert_eq!(placed.rect.y, window.y);
+    // The ordinary fit leaves the origin alone at the same size (a walk).
+    let walk = fit_keeping_anchor(
+        window,
+        Some(before),
+        after,
+        size,
+        WORK_AREA,
+        PLACEMENT_MARGIN,
+    );
+    assert_eq!(walk.rect, window);
+}
+
+#[test]
+fn content_opens_toward_the_centre_and_stays_inside_the_work_area() {
+    // Bite in the top-right: the content belongs to its left and below.
+    let placed = fit_keeping_anchor(
+        rect(1800.0, 20.0, 100.0, 52.0),
+        None,
+        rect(48.0, 0.0, 52.0, 52.0),
+        Size {
+            width: 354.0,
+            height: 330.0,
+        },
+        WORK_AREA,
+        PLACEMENT_MARGIN,
+    );
+    assert_eq!(placed.horizontal, HorizontalSide::Left);
+    assert_eq!(placed.vertical, VerticalSide::Down);
+    // 1800 + 354 would leave the work area: clamped to 1920 - 8 - 354.
+    assert_eq!(placed.rect, rect(1558.0, 20.0, 354.0, 330.0));
+}
+
+#[test]
+fn full_widget_snaps_to_a_corner_within_24px() {
+    let widget = |x, y| rect(x, y, 360.0, 234.0);
+    assert_eq!(
+        snap_to_corner(widget(20.0, 30.0), WORK_AREA, 24.0, PLACEMENT_MARGIN),
+        Point { x: 8.0, y: 8.0 }
+    );
+    assert_eq!(
+        snap_to_corner(widget(1540.0, 790.0), WORK_AREA, 24.0, PLACEMENT_MARGIN),
         Point {
-            x: 1052.0,
-            y: 260.0
+            x: 1552.0,
+            y: 790.0
         }
     );
-}
-
-/// A pet near the top centres above the work area, so the clamp pulls it down
-/// to the first usable row — here a macOS menu bar starting the area at y=25.
-#[test]
-fn panel_anchor_clamps_to_work_area_top_for_top_pet() {
-    let work_area = Rect {
-        x: 0.0,
-        y: 25.0,
-        width: 1440.0,
-        height: 875.0,
-    };
-    let pet = Rect {
-        x: 40.0,
-        y: 30.0,
-        width: 240.0,
-        height: 240.0,
-    };
+    // 33px from the left edge stays put; a mid-screen drop is left alone.
     assert_eq!(
-        anchor_panel(
-            pet,
-            Size {
-                width: 380.0,
-                height: 520.0
-            },
-            work_area,
-            12.0
-        ),
-        Point { x: 292.0, y: 25.0 }
-    );
-}
-
-/// A panel taller than the work area pins to the top instead of overflowing
-/// past the bottom, keeping its header reachable.
-#[test]
-fn panel_anchor_pins_oversized_panel_to_work_area_top() {
-    let work_area = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1920.0,
-        height: 1032.0,
-    };
-    let pet = Rect {
-        x: 100.0,
-        y: 800.0,
-        width: 240.0,
-        height: 240.0,
-    };
-    assert_eq!(
-        anchor_panel(
-            pet,
-            Size {
-                width: 380.0,
-                height: 1200.0
-            },
-            work_area,
-            12.0
-        ),
-        Point { x: 352.0, y: 0.0 }
-    );
-}
-
-/// The widened panel flips to the pet's left where the narrower one still fit
-/// on its right. The gap is picked from the band that accepts 312 but not 380
-/// (`right + 312 <= 1920 < right + 380`), so this pins that the width change
-/// actually moved the placement branch — every other anchor case above lands on
-/// the same coordinates it did at 312 and would pass either way.
-#[test]
-fn panel_anchor_flips_left_when_widened_panel_no_longer_fits_right() {
-    let work_area = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1920.0,
-        height: 1032.0,
-    };
-    let pet = Rect {
-        x: 1300.0,
-        y: 400.0,
-        width: 240.0,
-        height: 240.0,
-    };
-    let panel = Size {
-        width: 380.0,
-        height: 520.0,
-    };
-
-    // right = 1300 + 240 + 12 = 1552; 1552 + 380 = 1932 > 1920, so it flips to
-    // 1300 - 12 - 380 = 908.
-    assert_eq!(
-        anchor_panel(pet, panel, work_area, 12.0),
-        Point { x: 908.0, y: 260.0 }
+        snap_to_corner(widget(41.0, 300.0), WORK_AREA, 24.0, PLACEMENT_MARGIN),
+        Point { x: 41.0, y: 300.0 }
     );
 }
 
@@ -372,12 +468,21 @@ fn native_commands_are_authorized_by_window_label() {
     assert!(command_allowed("overlay", NativeCommand::TogglePanel));
     assert!(!command_allowed("overlay", NativeCommand::ResizePanel));
     assert!(command_allowed("overlay", NativeCommand::GetProviderStates));
+    assert!(command_allowed("overlay", NativeCommand::GetHostMetrics));
+    assert!(command_allowed("panel", NativeCommand::GetHostMetrics));
+    assert!(!command_allowed("unknown", NativeCommand::GetHostMetrics));
     assert!(command_allowed("overlay", NativeCommand::GetSettings));
-    assert!(!command_allowed("overlay", NativeCommand::GetHistory));
     assert!(command_allowed("overlay", NativeCommand::GetPetPackage));
-    // The pet picker lives in the panel; the overlay has no use for the list.
-    assert!(!command_allowed("overlay", NativeCommand::ListPetPackages));
-    assert!(command_allowed("panel", NativeCommand::ListPetPackages));
+    // Bite's gestures, footprint and tray mirror belong to the overlay alone.
+    for command in [
+        NativeCommand::OpenPanel,
+        NativeCommand::FitOverlay,
+        NativeCommand::UpdateTray,
+    ] {
+        assert!(command_allowed("overlay", command));
+        assert!(!command_allowed("panel", command));
+        assert!(!command_allowed("unknown", command));
+    }
     assert!(command_allowed(
         "overlay",
         NativeCommand::GetPlatformCapabilities
@@ -494,7 +599,7 @@ fn controller_recovers_position_anchors_panel_and_hides_only_presentation() {
             8.0,
         )
         .unwrap(),
-        Point { x: 392.0, y: 360.0 }
+        Point { x: 392.0, y: 352.0 }
     );
     let state = RuntimeState {
         collection_revision: 9,

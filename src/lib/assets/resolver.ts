@@ -90,10 +90,20 @@ export function resolvePetAnimation(
 ): ResolvedAnimation {
   const animationId =
     manifest.states[requested as keyof typeof manifest.states];
-  const selected =
-    animationId === undefined
-      ? manifest.animations.idle
-      : (manifest.animations[animationId] ?? manifest.animations.idle);
+  return resolveAnimationById(manifest, packageRoot, animationId ?? 'idle');
+}
+
+/**
+ * Resolves an animation by its manifest key — Bite's clips (`walk_left`,
+ * `nibble`, …) are addressed directly rather than through the v1 state map.
+ * An unknown key falls back to `idle`, which every valid manifest has.
+ */
+export function resolveAnimationById(
+  manifest: PetManifest,
+  packageRoot: string,
+  animationId: string,
+): ResolvedAnimation {
+  const selected = manifest.animations[animationId] ?? manifest.animations.idle;
   const root = validatedRoot(packageRoot);
   if (selected.type === 'image')
     return Object.freeze({

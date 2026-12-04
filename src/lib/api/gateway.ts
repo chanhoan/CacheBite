@@ -2,9 +2,12 @@ import { convertFileSrc } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type {
+  Appearance,
+  DesktopStyle,
   Provider,
+  DisplayAs,
   FailureClass,
-  RingMode,
+  ProviderSelection,
   UnavailableReason,
 } from '../contracts/domain';
 import type { ProviderUiSnapshotWire } from './providerSnapshot';
@@ -22,41 +25,42 @@ export interface ProviderBackendStateWire {
   readonly expired: boolean;
   readonly reset_pending: boolean;
 }
-// Re-exported so the wire DTOs below read as one contract; `RingMode` itself is
-// a plain domain union and lives with the other domain types.
-export type { RingMode };
 export interface AppSettings {
   readonly schemaVersion: number;
-  readonly primaryProvider: Provider;
+  /** One to three providers, in display order, without duplicates. */
+  readonly selectedProviders: ProviderSelection;
   readonly selectedPetId: string;
   readonly bubblesEnabled: boolean;
   readonly startAtLogin: boolean;
   readonly notificationsEnabled: boolean;
   readonly secondaryNotificationsEnabled: boolean;
-  readonly ringMode: RingMode;
+  readonly antigravityGroup: string | null;
+  readonly displayAs: DisplayAs;
+  readonly desktopStyle: DesktopStyle;
+  readonly appearance: Appearance;
+  readonly biteWander: boolean;
   readonly logicalPosition: { readonly x: number; readonly y: number };
 }
-export interface HistoryPointModel {
-  readonly usedPercent: number;
-  readonly startsNewSegment: boolean;
+/** Which way the overlay grew from Bite's corner (`fit_overlay`). */
+export interface OverlayPlacement {
+  readonly horizontal: 'left' | 'right';
+  readonly vertical: 'up' | 'down';
 }
-export interface HistorySampleModel {
-  readonly capturedAt: string;
-  readonly session: HistoryPointModel | null;
-  readonly weekly: HistoryPointModel | null;
+export interface LogicalRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
 }
-export interface HistoryModels {
-  readonly claude: readonly HistorySampleModel[];
-  readonly codex: readonly HistorySampleModel[];
+/** The Minimal style's tray mirror: menu-bar title, tooltip, refresh spin. */
+export interface TrayStatus {
+  readonly title: string;
+  readonly tooltip: string;
+  readonly busy: boolean;
 }
 export interface PetPackageModel {
   readonly manifest: unknown;
   readonly assetBaseUrl: string;
-}
-/** Identity of an installed pet package, for the settings picker. */
-export interface PetSummaryModel {
-  readonly id: string;
-  readonly displayName: string;
 }
 export type CapabilityDiagnostic =
   | { readonly status: 'available' }
@@ -80,6 +84,7 @@ export type PanelVisibility = 'shown' | 'hidden';
 export interface CollectorModeDiagnostic {
   readonly claude: CollectorMode;
   readonly codex: CollectorMode;
+  readonly antigravity: CollectorMode;
 }
 /**
  * Why an update attempt did not complete. Typed rather than a message so no
@@ -113,31 +118,78 @@ export interface UpdateStateWire {
   readonly currentVersion: string;
   readonly status: UpdateStatusWire;
 }
+
+export interface HostReadingWire {
+  readonly used_percent: number;
+  readonly level: 'normal' | 'warning' | 'danger';
+}
+
+export interface HostVolumeWire extends HostReadingWire {
+  readonly volume_number: number;
+  readonly total_bytes: number;
+  readonly available_bytes: number;
+}
+
+export interface HostMetricsWire {
+  readonly cpu: HostReadingWire | null;
+  readonly ram: HostReadingWire | null;
+  readonly disk: HostReadingWire | null;
+  /** Volume details are only available in the panel window. */
+  readonly volumes: readonly HostVolumeWire[] | null;
+}
+
 export interface AppGateway {
   getCollectorMode(): Promise<CollectorModeDiagnostic>;
+  getHostMetrics(): Promise<HostMetricsWire>;
   getProviderStates(): Promise<{
     claude: ProviderBackendStateWire;
     codex: ProviderBackendStateWire;
+    antigravity: ProviderBackendStateWire;
   }>;
   listenProviderStates(
     next: (state: ProviderBackendStateWire) => void,
   ): Promise<() => void>;
+  /** A manual refresh started in some window (the popover's button). */
+  listenProviderRefreshing(
+    next: (provider: Provider) => void,
+  ): Promise<() => void>;
   getSettings(): Promise<AppSettings>;
   listenSettings(next: (settings: AppSettings) => void): Promise<() => void>;
   getPetPackage(): Promise<PetPackageModel>;
-  /** Authorized for the `panel` window only (`window::command_allowed`). */
-  listPetPackages(): Promise<readonly PetSummaryModel[]>;
   getPlatformCapabilities(): Promise<PlatformCapabilities>;
   updateSettings(settings: AppSettings): Promise<AppSettings>;
-  getHistory(): Promise<HistoryModels>;
   refreshProvider(provider: Provider): Promise<void>;
   startDragging(): Promise<void>;
   listenPositionMoved(
     next: (position: AppSettings['logicalPosition']) => void,
     onSaveFailure?: (failure: 'position_save_failed') => void,
+    /**
+     * Whether a move is the user's. Layout moves (the Compact card growing
+     * upward shifts the window to hold Bite still) are not saved, or quitting
+     * with the card open would reopen the collapsed overlay out of place.
+     */
+    isUserMove?: () => boolean,
   ): Promise<() => void>;
   /** Authorized for the `overlay` window only (`window::command_allowed`). */
   togglePanel(): Promise<PanelVisibility>;
+  /**
+   * Opens the popover beside Bite; never hides it. Authorized for the
+   * `overlay` window only.
+   */
+  openPanel(): Promise<void>;
+  /**
+   * Sizes the overlay to its content, growing toward the screen centre, and
+   * records Bite's rect (logical, relative to the window) as the popover
+   * anchor. Authorized for the `overlay` window only.
+   */
+  fitOverlay(
+    size: { readonly width: number; readonly height: number },
+    bite: LogicalRect,
+    /** Re-layout after the sides flipped: keep Bite put even at the same size. */
+    relayout?: boolean,
+  ): Promise<OverlayPlacement>;
+  /** Mirrors the tightest limit into the tray. Overlay only. */
+  updateTray(status: TrayStatus): Promise<void>;
   /**
    * Pops the native pet context menu at the cursor. Authorized for the
    * `overlay` window only (`window::command_allowed`); item actions are
@@ -171,66 +223,62 @@ export interface AppGateway {
 
 type SettingsWire = {
   schema_version: number;
-  primary_provider: Provider;
+  selected_providers: ProviderSelection;
   selected_pet_id: string;
   bubble_enabled: boolean;
   start_at_login: boolean;
   notification_enabled: boolean;
   secondary_notification_enabled: boolean;
-  ring_mode: RingMode;
+  antigravity_group: string | null;
+  display_as: DisplayAs;
+  desktop_style: DesktopStyle;
+  appearance: Appearance;
+  bite_wander: boolean;
   logical_position: { x: number; y: number };
 };
-type HistoryWire = {
-  claude: { samples: HistorySampleWire[] };
-  codex: { samples: HistorySampleWire[] };
-};
 type PetPackageWire = { manifest: unknown; asset_base_url: string };
-type HistorySampleWire = {
-  captured_at: string;
-  session: HistoryPointWire | null;
-  weekly: HistoryPointWire | null;
-};
-type HistoryPointWire = { used_percent: number; starts_new_segment: boolean };
 const fromSettings = (wire: SettingsWire): AppSettings => ({
   schemaVersion: wire.schema_version,
-  primaryProvider: wire.primary_provider,
+  selectedProviders: wire.selected_providers,
   selectedPetId: wire.selected_pet_id,
   bubblesEnabled: wire.bubble_enabled,
   startAtLogin: wire.start_at_login,
   notificationsEnabled: wire.notification_enabled,
   secondaryNotificationsEnabled: wire.secondary_notification_enabled,
-  ringMode: wire.ring_mode,
+  antigravityGroup: wire.antigravity_group,
+  displayAs: wire.display_as,
+  desktopStyle: wire.desktop_style,
+  appearance: wire.appearance,
+  biteWander: wire.bite_wander,
   logicalPosition: wire.logical_position,
 });
 const toSettings = (settings: AppSettings): SettingsWire => ({
   schema_version: settings.schemaVersion,
-  primary_provider: settings.primaryProvider,
+  selected_providers: settings.selectedProviders,
   selected_pet_id: settings.selectedPetId,
   bubble_enabled: settings.bubblesEnabled,
   start_at_login: settings.startAtLogin,
   notification_enabled: settings.notificationsEnabled,
   secondary_notification_enabled: settings.secondaryNotificationsEnabled,
-  ring_mode: settings.ringMode,
+  antigravity_group: settings.antigravityGroup,
+  display_as: settings.displayAs,
+  desktop_style: settings.desktopStyle,
+  appearance: settings.appearance,
+  bite_wander: settings.biteWander,
   logical_position: settings.logicalPosition,
 });
-const historySamples = (samples: HistorySampleWire[]): HistorySampleModel[] =>
-  samples.map((sample) => ({
-    capturedAt: sample.captured_at,
-    session: sample.session && {
-      usedPercent: sample.session.used_percent,
-      startsNewSegment: sample.session.starts_new_segment,
-    },
-    weekly: sample.weekly && {
-      usedPercent: sample.weekly.used_percent,
-      startsNewSegment: sample.weekly.starts_new_segment,
-    },
-  }));
 
 export const tauriGateway: AppGateway = {
   getCollectorMode: () => invokeNative('get_collector_mode'),
+  getHostMetrics: () => invokeNative('get_host_metrics'),
   getProviderStates: () => invokeNative('get_provider_states'),
   async listenProviderStates(next) {
     return listen<ProviderBackendStateWire>('provider-state', (event) =>
+      next(event.payload),
+    );
+  },
+  async listenProviderRefreshing(next) {
+    return listen<Provider>('provider-refreshing', (event) =>
       next(event.payload),
     );
   },
@@ -249,9 +297,6 @@ export const tauriGateway: AppGateway = {
       assetBaseUrl: `${convertFileSrc(wire.asset_base_url).replace(/\/$/, '')}/`,
     };
   },
-  // Already camelCase on the wire (`PetSummary` is `rename_all = "camelCase"`),
-  // so this needs no field mapping.
-  listPetPackages: () => invokeNative('list_pet_packages'),
   getPlatformCapabilities: () => invokeNative('get_platform_capabilities'),
   async updateSettings(settings) {
     return fromSettings(
@@ -260,16 +305,9 @@ export const tauriGateway: AppGateway = {
       }),
     );
   },
-  async getHistory() {
-    const wire = await invokeNative<HistoryWire>('get_history');
-    return {
-      claude: historySamples(wire.claude.samples),
-      codex: historySamples(wire.codex.samples),
-    };
-  },
   refreshProvider: (provider) => invokeNative('refresh_provider', { provider }),
   startDragging: () => getCurrentWindow().startDragging(),
-  async listenPositionMoved(next, onSaveFailure) {
+  async listenPositionMoved(next, onSaveFailure, isUserMove = () => true) {
     const appWindow = getCurrentWindow();
     let pendingPosition: AppSettings['logicalPosition'] | null = null;
     let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -284,6 +322,7 @@ export const tauriGateway: AppGateway = {
       );
     };
     const unlisten = await appWindow.onMoved(async ({ payload }) => {
+      if (!isUserMove()) return;
       const move = ++latestMove;
       const scaleFactor = await appWindow.scaleFactor();
       if (disposed || move !== latestMove) return;
@@ -319,6 +358,17 @@ export const tauriGateway: AppGateway = {
     };
   },
   togglePanel: () => invokeNative('toggle_panel'),
+  async openPanel() {
+    await invokeNative('open_panel');
+  },
+  fitOverlay: (size, bite, relayout = false) =>
+    invokeNative('fit_overlay', {
+      width: size.width,
+      height: size.height,
+      bite,
+      relayout,
+    }),
+  updateTray: (status) => invokeNative('update_tray', { ...status }),
   showPetMenu: () => invokeNative('show_pet_menu'),
   resizePanel: (height) => {
     if (!Number.isFinite(height) || height <= 0) {

@@ -9,7 +9,9 @@ import {
   SNAPSHOT_TTL_MS,
 } from './engine';
 import {
-  secondaryProvider,
+  PROVIDER_NAME,
+  moveProvider,
+  withPrimary,
   type ProviderUiSnapshot,
 } from '../contracts/domain';
 import { fromProviderUiSnapshotWire } from '../api/providerSnapshot';
@@ -29,6 +31,7 @@ function snapshot(
     source: 'oauth_api',
     isCached: false,
     revision: 1,
+    groups: null,
     failureClass: null,
     unavailableReason: null,
     ...overrides,
@@ -36,10 +39,13 @@ function snapshot(
 }
 
 describe('domain presentation rules', () => {
-  it('maps the snake_case IPC DTO into the renderer model', () => {
+  it.each([
+    { provider: 'codex' as const },
+    { provider: 'antigravity' as const, groups: ['Gemini Models'] },
+  ])('maps the snake_case IPC DTO for $provider', (input) => {
     expect(
       fromProviderUiSnapshotWire({
-        provider: 'codex',
+        ...input,
         plan_type: null,
         session: { used_percent: 70, window_minutes: 300, resets_at: null },
         weekly: null,
@@ -51,7 +57,8 @@ describe('domain presentation rules', () => {
         unavailable_reason: null,
       }),
     ).toMatchObject({
-      provider: 'codex',
+      provider: input.provider,
+      groups: input.groups ?? null,
       planType: null,
       capturedAt: '2026-07-16T12:00:00Z',
       isCached: true,
@@ -76,6 +83,40 @@ describe('domain presentation rules', () => {
       NOW,
     );
     expect(derivePetUiState(updated.state, NOW).sessionSeverity).toBe(expected);
+  });
+
+  it('raises nothing when the Antigravity group behind the numbers changes', () => {
+    const calm = applyProviderUpdate(
+      createProviderState('antigravity'),
+      snapshot({
+        provider: 'antigravity',
+        group: 'Gemini Models',
+        session: { usedPercent: 10, windowMinutes: 300, resetsAt: null },
+        weekly: { usedPercent: 10, windowMinutes: 10080, resetsAt: null },
+      }),
+      NOW,
+    );
+    const otherGroup = snapshot({
+      provider: 'antigravity',
+      revision: 2,
+      session: { usedPercent: 95, windowMinutes: 300, resetsAt: null },
+      weekly: { usedPercent: 95, windowMinutes: 10080, resetsAt: null },
+    });
+    expect(
+      applyProviderUpdate(
+        calm.state,
+        { ...otherGroup, group: 'Claude and GPT models' },
+        NOW,
+      ).events,
+    ).toEqual([]);
+    // The same group climbing past 90 % still raises.
+    expect(
+      applyProviderUpdate(
+        calm.state,
+        { ...otherGroup, group: 'Gemini Models' },
+        NOW,
+      ).events.length,
+    ).toBeGreaterThan(0);
   });
 
   it.each([
@@ -286,6 +327,25 @@ describe('domain presentation rules', () => {
     expect(derivePetUiState(result.state, NOW).system).toBe('unavailable');
   });
 
+  it('degrades an expired Antigravity snapshot to unavailable for no quota', () => {
+    const state = applyProviderUpdate(
+      createProviderState('antigravity'),
+      { kind: 'credentials_missing', revision: 1 },
+      NOW,
+    ).state;
+    const result = applyProviderUpdate(
+      state,
+      {
+        kind: 'snapshot_expired',
+        revision: 2,
+        unavailableReason: 'no_quota',
+        failureClass: null,
+      },
+      NOW,
+    );
+    expect(derivePetUiState(result.state, NOW).system).toBe('unavailable');
+  });
+
   it('degrades a hydrated expiry to offline from the reported failure class', () => {
     const result = applyProviderUpdate(
       createProviderState('claude'),
@@ -392,14 +452,57 @@ describe('domain presentation rules', () => {
   });
 });
 
-describe('secondaryProvider', () => {
-  it('picks whichever provider the primary is not', () => {
-    expect(secondaryProvider('claude')).toBe('codex');
-    expect(secondaryProvider('codex')).toBe('claude');
+describe('withPrimary', () => {
+  it('swaps an already-selected provider to the front', () => {
+    expect(withPrimary(['claude', 'codex'], 'codex')).toEqual([
+      'codex',
+      'claude',
+    ]);
+    expect(
+      withPrimary(['claude', 'codex', 'antigravity'], 'antigravity'),
+    ).toEqual(['antigravity', 'claude', 'codex']);
   });
 
-  it('is an involution, so the pair can never collapse onto one provider', () => {
-    expect(secondaryProvider(secondaryProvider('claude'))).toBe('claude');
-    expect(secondaryProvider(secondaryProvider('codex'))).toBe('codex');
+  it('replaces the first slot with an unselected provider, keeping the count', () => {
+    expect(withPrimary(['claude'], 'codex')).toEqual(['codex']);
+    expect(withPrimary(['claude', 'codex'], 'antigravity')).toEqual([
+      'antigravity',
+      'codex',
+    ]);
+  });
+
+  it('leaves a selection whose first is already the provider unchanged', () => {
+    expect(withPrimary(['codex', 'claude'], 'codex')).toEqual([
+      'codex',
+      'claude',
+    ]);
+  });
+});
+
+describe('PROVIDER_NAME', () => {
+  it('names all three providers', () => {
+    expect(PROVIDER_NAME).toEqual({
+      claude: 'Claude',
+      codex: 'Codex',
+      antigravity: 'Antigravity',
+    });
+  });
+});
+
+describe('provider order', () => {
+  it('moves a selection without emptying or duplicating it', () => {
+    expect(moveProvider(['claude', 'codex', 'antigravity'], 2, 0)).toEqual([
+      'antigravity',
+      'claude',
+      'codex',
+    ]);
+    expect(moveProvider(['claude', 'codex'], 0, 1)).toEqual([
+      'codex',
+      'claude',
+    ]);
+    const selection = ['claude', 'codex'] as const;
+    expect(moveProvider(selection, 0, 0)).toBe(selection);
+    expect(moveProvider(selection, 0, 5)).toBe(selection);
+    expect(moveProvider(selection, -1, 0)).toBe(selection);
   });
 });

@@ -15,6 +15,7 @@ const snapshot = (
   capturedAt: '2026-07-16T12:00:00Z',
   source: provider === 'claude' ? 'oauth_api' : 'cli_rpc',
   isCached: false,
+  groups: null,
   failureClass: null,
   unavailableReason: null,
 });
@@ -68,6 +69,55 @@ describe('providers store', () => {
     store.requestRefresh('claude');
     settle(store);
     expect(get(store).refreshing.claude).toBe(false);
+  });
+
+  it('announces only the window whose reset has passed', () => {
+    const store = createProvidersStore(vi.fn());
+    const now = Date.parse('2026-07-16T12:00:00Z');
+    store.apply(
+      {
+        ...snapshot('claude', 1),
+        session: {
+          usedPercent: 90,
+          windowMinutes: 300,
+          resetsAt: '2026-07-16T11:59:00Z',
+        },
+        weekly: {
+          usedPercent: 40,
+          windowMinutes: 10_080,
+          resetsAt: '2026-07-19T00:00:00Z',
+        },
+      },
+      now,
+    );
+    expect(store.markResetPending('claude', 2, now)).toEqual([
+      { kind: 'window_reset', window: 'session', provider: 'claude' },
+    ]);
+    expect([...get(store).claude.resetWindows]).toEqual(['session']);
+  });
+
+  it('falls back to the earliest reset when no window looks due yet', () => {
+    const store = createProvidersStore(vi.fn());
+    const now = Date.parse('2026-07-16T12:00:00Z');
+    store.apply(
+      {
+        ...snapshot('claude', 1),
+        session: {
+          usedPercent: 90,
+          windowMinutes: 300,
+          resetsAt: '2026-07-16T12:00:30Z',
+        },
+        weekly: {
+          usedPercent: 40,
+          windowMinutes: 10_080,
+          resetsAt: '2026-07-19T00:00:00Z',
+        },
+      },
+      now,
+    );
+    expect(store.markResetPending('claude', 2, now)).toEqual([
+      { kind: 'window_reset', window: 'session', provider: 'claude' },
+    ]);
   });
 
   it('releases the flag after the timeout when collection never reports', () => {

@@ -22,8 +22,8 @@
         "label": "overlay",
         "url": "index.html?window=overlay",
         "title": "CacheBite",
-        "width": 240,
-        "height": 240,
+        "width": 262,
+        "height": 52,
         "transparent": true,
         "decorations": false,
         "alwaysOnTop": true,
@@ -35,13 +35,18 @@
         "label": "panel",
         "url": "index.html?window=panel",
         "title": "CacheBite Usage",
-        "width": 380,
+        "width": 340,
         "height": 520,
         "visible": false,
         "transparent": true,
         "decorations": false,
         "alwaysOnTop": true,
-        "resizable": false
+        "resizable": false,
+        "windowEffects": {
+          "effects": ["acrylic", "popover"],
+          "radius": 24,
+          "state": "active"
+        }
       }
     ]
   },

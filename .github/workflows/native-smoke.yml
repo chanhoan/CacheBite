@@ -7,6 +7,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same pull request supersedes the run in flight; main
+# pushes always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   native-fixture:
     strategy:
@@ -71,7 +77,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xvfb weston
       - run: pnpm install --frozen-lockfile
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --all-features
+      # Unit tests run once per OS: Linux in ci.yml `validate`, Windows and
+      # macOS in native-fixture. Repeating them here added no coverage, only
+      # three more chances for a timing-sensitive test to flake.
       - run: pnpm tauri build --debug --no-bundle --features webdriver
       - name: X11 native smoke
         if: matrix.display == 'x11'
@@ -120,7 +128,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xvfb
       - run: pnpm install --frozen-lockfile
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --all-features
+      # Unit tests already ran for this OS (ci.yml / native-fixture).
       - run: pnpm tauri build --debug --no-bundle --features webdriver
       - name: Production-composition native smoke (Linux)
         if: runner.os == 'Linux'

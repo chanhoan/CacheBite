@@ -59,6 +59,8 @@ fn safe_snapshot_round_trips_without_credentials() {
         source: Source::OauthApi,
         is_cached: false,
         revision: 3,
+        groups: None,
+        group: None,
     };
     let json = serde_json::to_string(&snapshot).unwrap();
     assert!(!json.contains("token"));

@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same pull request supersedes the run in flight; main
+# pushes always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   validate:
     runs-on: ubuntu-latest
@@ -34,20 +40,32 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test:ci
+      # Every check below runs even when an earlier one fails, so a single
+      # failing gate cannot hide the others; the job still fails.
+      - if: ${{ !cancelled() }}
+        run: pnpm test:ci
       - name: Renderer E2E against fixture-only mode
+        if: ${{ !cancelled() }}
         run: pnpm test:e2e:renderer
-      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
-      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --all-features
-      - run: pnpm audit:ci
-      - run: pnpm licenses:check > production-licenses.json
-      - run: python3 scripts/build_updater_manifest.py --self-test
+      - if: ${{ !cancelled() }}
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+      - if: ${{ !cancelled() }}
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
+      - if: ${{ !cancelled() }}
+        run: cargo test --manifest-path src-tauri/Cargo.toml --all-features
+      - if: ${{ !cancelled() }}
+        run: pnpm audit:ci
+      - if: ${{ !cancelled() }}
+        run: pnpm licenses:check > production-licenses.json
+      - if: ${{ !cancelled() }}
+        run: python3 scripts/build_updater_manifest.py --self-test
       - name: Rust dependency advisory gate
+        if: ${{ !cancelled() }}
         run: |
           cargo install cargo-audit --version 0.22.2 --locked
           cargo audit --file src-tauri/Cargo.lock
       - name: Secret and production-endpoint guard
+        if: ${{ !cancelled() }}
         run: |
           ! git grep -nEi '(sk-[a-z0-9_-]{16,}|bearer [a-z0-9._-]{16,})' -- ':!tests/fixtures/**' ':!docs/**'
           ! git grep -nE 'https://(api\.anthropic\.com|chatgpt\.com)' -- 'src/**' 'tests/**'

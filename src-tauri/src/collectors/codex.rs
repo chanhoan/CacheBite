@@ -25,6 +25,11 @@ impl CodexCollector {
 }
 
 pub fn resolve_codex_executable(path: &OsStr) -> Result<PathBuf, CollectorError> {
+    resolve_cli_executable(path, "codex")
+}
+
+pub(crate) fn resolve_cli_executable(path: &OsStr, stem: &str) -> Result<PathBuf, CollectorError> {
+    let names = cli_executable_names(stem);
     for directory in std::env::split_paths(path) {
         // Empty PATH entries mean the current directory on Unix, and relative
         // entries defer selection to the launcher's working directory. Neither
@@ -32,7 +37,7 @@ pub fn resolve_codex_executable(path: &OsStr) -> Result<PathBuf, CollectorError>
         if !directory.is_absolute() {
             continue;
         }
-        for name in codex_executable_names() {
+        for name in &names {
             let candidate = directory.join(name);
             let Ok(canonical) = std::fs::canonicalize(candidate) else {
                 continue;
@@ -46,23 +51,23 @@ pub fn resolve_codex_executable(path: &OsStr) -> Result<PathBuf, CollectorError>
 }
 
 #[cfg(windows)]
-fn codex_executable_names() -> Vec<String> {
+fn cli_executable_names(stem: &str) -> Vec<String> {
     let extensions = std::env::var_os("PATHEXT")
         .and_then(|value| value.into_string().ok())
         .unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".to_owned());
     extensions
         .split(';')
         .filter(|extension| !extension.is_empty())
-        .map(|extension| format!("codex{}", extension.to_ascii_lowercase()))
+        .map(|extension| format!("{stem}{}", extension.to_ascii_lowercase()))
         .collect()
 }
 
 #[cfg(not(windows))]
-fn codex_executable_names() -> Vec<&'static str> {
-    vec!["codex"]
+fn cli_executable_names(stem: &str) -> Vec<String> {
+    vec![stem.to_owned()]
 }
 
-fn validate_executable(executable: &Path) -> Result<(), CollectorError> {
+pub(crate) fn validate_executable(executable: &Path) -> Result<(), CollectorError> {
     if !executable.is_absolute() {
         return Err(CollectorError::CliMissing);
     }
@@ -412,6 +417,11 @@ pub(crate) fn classify_spawn_error(kind: std::io::ErrorKind) -> CollectorError {
     }
 }
 
+/// How long a CLI that never answered gets to report its exit code. Its exit
+/// status turns a bare pipe error into "update the CLI" (`classify_launch_exit`);
+/// on a busy machine the exit notification can take well over 100 ms.
+const LAUNCH_EXIT_GRACE: Duration = Duration::from_secs(1);
+
 struct ManagedChild {
     child: Option<Child>,
 }
@@ -442,7 +452,7 @@ impl ManagedChild {
         if let Some(status) = child.try_wait().ok().flatten() {
             return status.code();
         }
-        tokio::time::timeout(Duration::from_millis(100), child.wait())
+        tokio::time::timeout(LAUNCH_EXIT_GRACE, child.wait())
             .await
             .ok()?
             .ok()?
@@ -532,6 +542,8 @@ fn normalize(
         source: Source::CliRpc,
         is_cached: false,
         revision: 0,
+        groups: None,
+        group: None,
     })
 }
 
