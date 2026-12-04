@@ -615,15 +615,44 @@ async fn wsl_codex_cancellation_kills_and_reaps_fake_launcher() {
     let (pid, child_pid) = await_reported_pids(&pid_file, &child_pid_file)
         .await
         .expect("fake launcher never reported its pids");
+    // Aborting reaches only the outer task: `collect` spawns the WSL work, so
+    // the group is killed when its own 100 ms handshake timeout fires.
     task.abort();
     let _ = task.await;
-    for _ in 0..100 {
-        if unsafe { libc::kill(pid, 0) } == -1 && unsafe { libc::kill(child_pid, 0) } == -1 {
+    await_processes_gone(&[pid, child_pid], "cancelled WSL app-server launcher").await;
+}
+
+/// Whether `pid` no longer runs. A killed orphan stays a zombie until whoever
+/// adopted it reaps it, and `kill(pid, 0)` still succeeds on a zombie; CI
+/// runners may adopt orphans as a subreaper and reap them late.
+#[cfg(unix)]
+fn process_gone(pid: i32) -> bool {
+    if unsafe { libc::kill(pid, 0) } == -1 {
+        return true;
+    }
+    process_state(pid).is_some_and(|state| state == "Z" || state == "X")
+}
+
+/// The process state letter from `/proc` (Linux only; `None` elsewhere).
+#[cfg(unix)]
+fn process_state(pid: i32) -> Option<String> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The state follows the parenthesised command name.
+    let (_, rest) = stat.rsplit_once(')')?;
+    rest.split_whitespace().next().map(str::to_owned)
+}
+
+/// Waits up to 2 s for every pid to be gone, reporting their states if not.
+#[cfg(unix)]
+async fn await_processes_gone(pids: &[i32], what: &str) {
+    for _ in 0..200 {
+        if pids.iter().all(|&pid| process_gone(pid)) {
             return;
         }
-        tokio::time::sleep(Duration::from_millis(1)).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("cancelled WSL app-server launcher was not reaped");
+    let states: Vec<_> = pids.iter().map(|&pid| (pid, process_state(pid))).collect();
+    panic!("{what} was not reaped: {states:?}");
 }
 
 #[test]
@@ -1563,11 +1592,5 @@ async fn cancelling_collection_kills_and_reaps_process_group() {
         .expect("hanging app-server never reported its pids");
     task.abort();
     let _ = task.await;
-    for _ in 0..100 {
-        if unsafe { libc::kill(pid, 0) } == -1 && unsafe { libc::kill(child_pid, 0) } == -1 {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(1)).await;
-    }
-    panic!("cancelled app-server process was not reaped");
+    await_processes_gone(&[pid, child_pid], "cancelled app-server process").await;
 }
