@@ -1,3 +1,4 @@
+pub mod antigravity;
 pub mod broker;
 pub mod claude;
 pub mod codex;
@@ -17,6 +18,8 @@ pub enum CollectorError {
     CredentialFileInvalid,
     #[error("provider CLI is unavailable")]
     CliMissing,
+    #[error("provider reports no subscription quota")]
+    NoQuota,
     #[error("provider CLI rejected the invocation")]
     CliIncompatible,
     #[error("provider request failed")]
@@ -40,6 +43,7 @@ impl CollectorError {
         match self {
             Self::CredentialsMissing => CollectionOutcome::CredentialsMissing,
             Self::CliMissing => CollectionOutcome::CliMissing,
+            Self::NoQuota => CollectionOutcome::NoQuota,
             // A CLI that rejected our invocation is installed and reachable, so
             // `CliMissing` would misdirect the user. It also never recovers on
             // retry, which is what every other `Failed` class implies.
@@ -78,6 +82,18 @@ impl Collector for UnavailableFixtureCollector {
     }
     fn collect(&self) -> Pin<Box<dyn Future<Output = CollectionOutcome> + Send + '_>> {
         Box::pin(async { CollectionOutcome::CredentialsMissing })
+    }
+}
+
+/// Stands in for a provider whose CLI could not be found (or is not wired yet).
+pub struct MissingCliCollector(pub Provider);
+
+impl Collector for MissingCliCollector {
+    fn provider(&self) -> Provider {
+        self.0
+    }
+    fn collect(&self) -> Pin<Box<dyn Future<Output = CollectionOutcome> + Send + '_>> {
+        Box::pin(async { CollectionOutcome::CliMissing })
     }
 }
 

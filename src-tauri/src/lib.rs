@@ -1,7 +1,10 @@
 pub mod collectors;
 pub mod domain;
+mod host;
 pub mod refresh;
 pub mod store;
+#[cfg(feature = "tauri-ipc")]
+mod tray;
 pub mod update;
 pub mod window;
 
@@ -15,16 +18,18 @@ fn apply_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<t
     builder.invoke_handler(tauri::generate_handler![
         refresh::ipc::get_collector_mode,
         refresh::ipc::get_provider_states,
+        host::get_host_metrics,
         refresh::ipc::get_window_states,
         refresh::ipc::get_settings,
-        refresh::ipc::get_history,
         refresh::ipc::get_pet_package,
-        refresh::ipc::list_pet_packages,
         refresh::ipc::get_platform_capabilities,
         refresh::ipc::save_position,
         refresh::ipc::refresh_provider,
         refresh::ipc::update_settings,
         refresh::ipc::toggle_panel,
+        refresh::ipc::open_panel,
+        refresh::placement::fit_overlay,
+        tray::update_tray,
         refresh::ipc::show_pet_menu,
         refresh::ipc::resize_panel,
         refresh::ipc::hide_panel,
@@ -41,15 +46,17 @@ fn apply_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<t
     builder.invoke_handler(tauri::generate_handler![
         refresh::ipc::get_collector_mode,
         refresh::ipc::get_provider_states,
+        host::get_host_metrics,
         refresh::ipc::get_settings,
-        refresh::ipc::get_history,
         refresh::ipc::get_pet_package,
-        refresh::ipc::list_pet_packages,
         refresh::ipc::get_platform_capabilities,
         refresh::ipc::save_position,
         refresh::ipc::refresh_provider,
         refresh::ipc::update_settings,
         refresh::ipc::toggle_panel,
+        refresh::ipc::open_panel,
+        refresh::placement::fit_overlay,
+        tray::update_tray,
         refresh::ipc::show_pet_menu,
         refresh::ipc::resize_panel,
         refresh::ipc::hide_panel,
@@ -129,9 +136,25 @@ pub fn run() {
             app.manage(window::HideShowHotkeyCapability(register_default_hotkey(
                 app.handle(),
             )));
-            if let Ok(settings) = settings_repository.load() {
-                restore_window_positions(app, &settings);
+            // Before the window positions are restored: restoring places the
+            // panel, which reads the anchor through `try_state`.
+            app.manage(refresh::placement::PanelAnchor::default());
+            let desktop_style = settings_repository
+                .load()
+                .map(|settings| settings.desktop_style)
+                .unwrap_or_default();
+            if let Err(error) = tray::install(app.handle(), desktop_style) {
+                // Linux without an indicator host has no tray; Bite's own
+                // click still opens the popover.
+                eprintln!("tray icon unavailable: {error}");
             }
+            follow_overlay_with_panel(app.handle());
+            let antigravity_auto = settings_repository.load().ok().is_some_and(|settings| {
+                restore_window_positions(app, &settings);
+                settings
+                    .selected_providers
+                    .contains(&domain::Provider::Antigravity)
+            });
             let fixture_mode = std::env::var_os("CACHEBITE_E2E_FIXTURES").is_some();
             let collector_mode = refresh::ipc::CollectorModeDto::for_fixture_gate(fixture_mode);
             let mut environment = BTreeMap::new();
@@ -167,9 +190,16 @@ pub fn run() {
                 .and_then(collectors::codex::CodexCollector::new);
                 production_collectors(broker, native_codex)?
             };
+            let antigravity: Arc<dyn collectors::Collector> = if fixture_mode {
+                Arc::new(collectors::UnavailableFixtureCollector(
+                    domain::Provider::Antigravity,
+                ))
+            } else {
+                antigravity_collector(&app_data)
+            };
             let snapshots = Arc::new(store::SnapshotRepository::new(&app_data));
             let history = Arc::new(store::HistoryRepository::new(&app_data));
-            let persistence = refresh::RefreshPersistence::new(snapshots, history.clone());
+            let persistence = refresh::RefreshPersistence::new(snapshots, history);
             let service = refresh::RefreshService::new(
                 refresh::RefreshHandle::spawn_persistent(
                     claude,
@@ -179,17 +209,21 @@ pub fn run() {
                 refresh::RefreshHandle::spawn_persistent(
                     codex,
                     refresh::SchedulerConfig::default(),
+                    persistence.clone(),
+                )?,
+                refresh::RefreshHandle::spawn_persistent_with_auto(
+                    antigravity,
+                    refresh::SchedulerConfig::default(),
                     persistence,
+                    antigravity_auto,
                 )?,
             );
             refresh::ipc::emit_provider_states(app.handle(), &service);
             app.manage(settings_repository);
-            // Share the repository the refresh actors already write through
-            // instead of constructing a second one over the same file.
-            app.manage(history);
             app.manage(store::PetPackageRepository::new(app.path().app_data_dir()?));
             app.manage(service);
             app.manage(collector_mode);
+            app.manage(host::HostMetricsService::spawn());
             // The updater reads its own version from the bundle, which CI
             // derives from the git tag. A committed `0.1.0` would compare as
             // *newer* than every `0.1.0-beta.N` release and silently offer
@@ -227,6 +261,32 @@ pub fn run() {
         .expect("failed to run CacheBite");
 }
 
+fn antigravity_collector(app_data: &Path) -> std::sync::Arc<dyn collectors::Collector> {
+    use collectors::{
+        antigravity::AntigravityCollector, codex::resolve_cli_executable, CollectorError,
+        MissingCliCollector,
+    };
+    use std::sync::Arc;
+
+    let settings = store::SettingsRepository::new(app_data);
+    std::env::var_os("PATH")
+        .ok_or(CollectorError::CliMissing)
+        .and_then(|path| resolve_cli_executable(&path, "agy"))
+        .and_then(|executable| {
+            AntigravityCollector::new(
+                executable,
+                Box::new(move || {
+                    settings
+                        .load()
+                        .ok()
+                        .and_then(|settings| settings.antigravity_group)
+                }),
+            )
+        })
+        .map(|collector| Arc::new(collector) as Arc<dyn collectors::Collector>)
+        .unwrap_or_else(|_| Arc::new(MissingCliCollector(domain::Provider::Antigravity)))
+}
+
 type CollectorPair = (
     std::sync::Arc<dyn collectors::Collector>,
     std::sync::Arc<dyn collectors::Collector>,
@@ -247,7 +307,7 @@ fn production_collectors(
         )?;
         let native_codex: Box<dyn collectors::Collector> = match native_codex {
             Ok(collector) => Box::new(collector),
-            Err(_) => Box::new(MissingCodexCollector),
+            Err(_) => Box::new(collectors::MissingCliCollector(domain::Provider::Codex)),
         };
         let codex = collectors::fallback::FallbackCollector::new(
             native_codex,
@@ -259,7 +319,7 @@ fn production_collectors(
 
     let codex: std::sync::Arc<dyn collectors::Collector> = match native_codex {
         Ok(collector) => std::sync::Arc::new(collector),
-        Err(_) => std::sync::Arc::new(MissingCodexCollector),
+        Err(_) => std::sync::Arc::new(collectors::MissingCliCollector(domain::Provider::Codex)),
     };
     Ok((
         std::sync::Arc::new(collectors::claude::ClaudeCollector::new(broker)),
@@ -405,16 +465,30 @@ fn start_fullscreen_monitor(app: tauri::AppHandle) {
 /// dropped, paired with the display name their stock build carried. Removing
 /// them keeps a stale copy from appearing in the settings picker beside its
 /// replacement.
-const RETIRED_PETS: &[(&str, &str)] = &[("cat", "Cat")];
+const RETIRED_PETS: &[(&str, &str)] = &[
+    ("cat", "Cat"),
+    // v2 bundles Bite alone (product decision D4, 2026-12-03).
+    ("tabby", "Tabby"),
+    ("corgi", "Corgi"),
+    ("momo", "Momo"),
+];
 
-/// Deletes installed copies of retired packages, but only while they are still
-/// stock.
+/// Moves installed copies of retired packages out of the pet directory, but
+/// only while they still look stock.
 ///
 /// A renamed package is a user customization, and `should_preserve_installed`
 /// already refuses to clobber those — retirement follows the same rule rather
-/// than reaching around it. Failures are logged and skipped: losing a stale
-/// directory matters far less than installing the packages that replace it.
+/// than reaching around it. "Looks stock" cannot see edited frames, so nothing
+/// is deleted: the directory moves to `retired-pets/`, outside the asset scope
+/// and the loader's reach. Failures are logged and skipped: a stale directory
+/// matters far less than installing the packages that replace it.
 fn remove_retired_pet_packages(installed_pets: &Path, repository: &store::PetPackageRepository) {
+    let Some(archive) = installed_pets
+        .parent()
+        .map(|app_data| app_data.join("retired-pets"))
+    else {
+        return;
+    };
     for (retired, stock_name) in RETIRED_PETS {
         let stale = installed_pets.join(retired);
         if !stale.exists() {
@@ -428,8 +502,15 @@ fn remove_retired_pet_packages(installed_pets: &Path, repository: &store::PetPac
         if !is_stock {
             continue;
         }
-        if let Err(error) = fs::remove_dir_all(&stale) {
-            eprintln!("failed to remove retired pet package {retired}: {error}");
+        let target = archive.join(retired);
+        if target.exists() {
+            // An earlier archive is never overwritten; the copy stays put.
+            eprintln!("retired pet package {retired} already archived; leaving it installed");
+            continue;
+        }
+        if let Err(error) = fs::create_dir_all(&archive).and_then(|()| fs::rename(&stale, &target))
+        {
+            eprintln!("failed to archive retired pet package {retired}: {error}");
         }
     }
 }
@@ -522,21 +603,6 @@ fn configured_codex_search_path(
     override_path.or(process_path)
 }
 
-struct MissingCodexCollector;
-
-impl collectors::Collector for MissingCodexCollector {
-    fn provider(&self) -> domain::Provider {
-        domain::Provider::Codex
-    }
-
-    fn collect(
-        &self,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = domain::CollectionOutcome> + Send + '_>>
-    {
-        Box::pin(async { domain::CollectionOutcome::CliMissing })
-    }
-}
-
 fn restore_window_positions(app: &tauri::App, settings: &store::Settings) {
     use tauri::Manager;
     let Some(overlay) = app.get_webview_window("overlay") else {
@@ -595,7 +661,35 @@ fn restore_window_positions(app: &tauri::App, settings: &store::Settings) {
     // Share the placement policy with toggle_panel/resize_panel rather than
     // reimplementing it here — this path used the full monitor bounds and a
     // separately scaled gap, so the two disagreed on HiDPI displays.
-    let _ = refresh::ipc::position_panel(&overlay, &panel);
+    let _ = refresh::placement::position_panel(&overlay, &panel);
+}
+
+/// Re-places an open popover whenever Bite's window moves or changes DPI
+/// (Placement rule 7: "when Bite moves, and when displays or DPI change").
+fn follow_overlay_with_panel(app: &tauri::AppHandle) {
+    use tauri::Manager;
+
+    let Some(overlay) = app.get_webview_window("overlay") else {
+        return;
+    };
+    let handle = app.clone();
+    overlay.on_window_event(move |event| {
+        if !matches!(
+            event,
+            tauri::WindowEvent::Moved(_) | tauri::WindowEvent::ScaleFactorChanged { .. }
+        ) {
+            return;
+        }
+        let (Some(overlay), Some(panel)) = (
+            handle.get_webview_window("overlay"),
+            handle.get_webview_window("panel"),
+        ) else {
+            return;
+        };
+        if panel.is_visible().unwrap_or(false) {
+            let _ = refresh::placement::position_panel(&overlay, &panel);
+        }
+    });
 }
 
 fn platform_home_dir() -> Option<std::path::PathBuf> {
@@ -627,14 +721,16 @@ mod tests {
             CollectorModeDto::for_fixture_gate(true),
             CollectorModeDto {
                 claude: CollectorMode::Fixture,
-                codex: CollectorMode::Fixture
+                codex: CollectorMode::Fixture,
+                antigravity: CollectorMode::Fixture
             }
         );
         assert_eq!(
             CollectorModeDto::for_fixture_gate(false),
             CollectorModeDto {
                 claude: CollectorMode::Production,
-                codex: CollectorMode::Production
+                codex: CollectorMode::Production,
+                antigravity: CollectorMode::Production
             }
         );
     }
@@ -774,7 +870,7 @@ mod tests {
     }
 
     #[test]
-    fn removes_retired_pet_packages_from_the_install_directory() {
+    fn archives_retired_pet_packages_out_of_the_install_directory() {
         let temp = tempfile::tempdir().unwrap();
         let bundled = temp.path().join("resources/pets");
         let app_data = temp.path().join("app-data");
@@ -790,7 +886,71 @@ mod tests {
         super::install_bundled_pet_packages(temp.path(), &app_data).unwrap();
 
         assert!(!app_data.join("pets/cat").exists());
+        assert!(app_data.join("retired-pets/cat/manifest.json").exists());
         assert!(app_data.join("pets/tabby").exists());
+    }
+
+    #[test]
+    fn archives_edited_frames_under_a_stock_name_instead_of_deleting_them() {
+        let temp = tempfile::tempdir().unwrap();
+        let bundled = temp.path().join("resources/pets");
+        let app_data = temp.path().join("app-data");
+        write_bundled_manifest(&bundled, "bite", "Bite", 1);
+        // Stock display name, but the user redrew a frame.
+        fs::create_dir_all(app_data.join("pets/corgi/frames")).unwrap();
+        fs::write(app_data.join("pets/corgi/frames/idle.png"), "my drawing").unwrap();
+        fs::write(
+            app_data.join("pets/corgi/manifest.json"),
+            r#"{"id":"corgi","displayName":"Corgi","version":1,"defaultSize":{"width":128,"height":128},"animations":{"idle":{"type":"image","source":"frames/idle.png"}},"states":{}}"#,
+        )
+        .unwrap();
+
+        super::install_bundled_pet_packages(temp.path(), &app_data).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(app_data.join("retired-pets/corgi/frames/idle.png")).unwrap(),
+            "my drawing"
+        );
+    }
+
+    #[test]
+    fn archives_an_unloadable_retired_package_instead_of_deleting_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let bundled = temp.path().join("resources/pets");
+        let app_data = temp.path().join("app-data");
+        write_bundled_manifest(&bundled, "bite", "Bite", 1);
+        // A custom package that fails to load (missing frame) counts as stock.
+        fs::create_dir_all(app_data.join("pets/momo")).unwrap();
+        fs::write(app_data.join("pets/momo/notes.txt"), "keep me").unwrap();
+        fs::write(app_data.join("pets/momo/manifest.json"), "not json").unwrap();
+
+        super::install_bundled_pet_packages(temp.path(), &app_data).unwrap();
+
+        assert!(!app_data.join("pets/momo").exists());
+        assert_eq!(
+            fs::read_to_string(app_data.join("retired-pets/momo/notes.txt")).unwrap(),
+            "keep me"
+        );
+    }
+
+    #[test]
+    fn never_overwrites_an_earlier_archive() {
+        let temp = tempfile::tempdir().unwrap();
+        let bundled = temp.path().join("resources/pets");
+        let app_data = temp.path().join("app-data");
+        write_bundled_manifest(&bundled, "bite", "Bite", 1);
+        fs::create_dir_all(app_data.join("retired-pets/momo")).unwrap();
+        fs::write(app_data.join("retired-pets/momo/notes.txt"), "first").unwrap();
+        fs::create_dir_all(app_data.join("pets/momo")).unwrap();
+        fs::write(app_data.join("pets/momo/notes.txt"), "second").unwrap();
+
+        super::install_bundled_pet_packages(temp.path(), &app_data).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(app_data.join("retired-pets/momo/notes.txt")).unwrap(),
+            "first"
+        );
+        assert!(app_data.join("pets/momo/notes.txt").exists());
     }
 
     #[test]
@@ -884,24 +1044,24 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let bundled = temp.path().join("resources/pets");
         let app_data = temp.path().join("app-data");
-        for package_id in ["tabby", "corgi"] {
-            write_bundled_manifest(&bundled, package_id, "Tabby", 1);
+        for package_id in ["bite", "sample"] {
+            write_bundled_manifest(&bundled, package_id, "Bite", 1);
         }
         fs::write(
-            bundled.join("tabby/frames/tabby_idle_01.png"),
+            bundled.join("bite/frames/bite_idle_01.png"),
             "bundled frame",
         )
         .unwrap();
 
-        // Installed stock tabby already at version 1 with current frame naming.
-        fs::create_dir_all(app_data.join("pets/tabby/frames")).unwrap();
+        // Installed stock bite already at version 1 with current frame naming.
+        fs::create_dir_all(app_data.join("pets/bite/frames")).unwrap();
         fs::write(
-            app_data.join("pets/tabby/manifest.json"),
-            r#"{"id":"tabby","displayName":"Tabby","version":1,"defaultSize":{"width":128,"height":128},"animations":{"idle":{"type":"image","source":"frames/tabby_idle_01.png"}},"states":{}}"#,
+            app_data.join("pets/bite/manifest.json"),
+            r#"{"id":"bite","displayName":"Bite","version":1,"defaultSize":{"width":128,"height":128},"animations":{"idle":{"type":"image","source":"frames/bite_idle_01.png"}},"states":{}}"#,
         )
         .unwrap();
         fs::write(
-            app_data.join("pets/tabby/frames/tabby_idle_01.png"),
+            app_data.join("pets/bite/frames/bite_idle_01.png"),
             "kept frame",
         )
         .unwrap();
@@ -909,7 +1069,7 @@ mod tests {
         super::install_bundled_pet_packages(temp.path(), &app_data).unwrap();
 
         assert_eq!(
-            fs::read_to_string(app_data.join("pets/tabby/frames/tabby_idle_01.png")).unwrap(),
+            fs::read_to_string(app_data.join("pets/bite/frames/bite_idle_01.png")).unwrap(),
             "kept frame"
         );
     }

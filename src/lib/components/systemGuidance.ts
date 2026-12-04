@@ -1,13 +1,21 @@
 import type { FailureClass, Provider } from '../contracts/domain';
 import type { SystemState } from '../state/engine';
 
-const CLI_NAME: Record<Provider, string> = {
+export const CLI_NAME: Record<Provider, string> = {
   claude: 'Claude',
   codex: 'Codex',
+  antigravity: 'Antigravity',
 };
-const SIGN_IN_COMMAND: Record<Provider, string> = {
+export const SIGN_IN_COMMAND: Record<Provider, string> = {
   claude: 'claude login',
   codex: 'codex login',
+  antigravity: 'agy',
+};
+const UNAVAILABLE_HINT: Record<Provider, string> = {
+  claude: 'The Claude CLI is not installed',
+  codex: 'The Codex CLI is not installed',
+  antigravity:
+    'Antigravity CLI not installed, or this sign-in has no subscription quota',
 };
 
 /**
@@ -25,7 +33,7 @@ export function systemGuidance(
     case 'auth_required':
       return `Sign in to the ${CLI_NAME[provider]} CLI: ${SIGN_IN_COMMAND[provider]}`;
     case 'unavailable':
-      return `The ${CLI_NAME[provider]} CLI is not installed`;
+      return UNAVAILABLE_HINT[provider];
     case 'error':
       // A CLI that rejected our invocation never recovers on retry, so the
       // generic line would be a lie — and it is the line that made this read as

@@ -7,7 +7,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{path_lock, quarantine, write_json_atomically};
-use crate::domain::{FailureClass, Provider, ProviderUsageSnapshot};
+use crate::domain::{
+    is_valid_group_name, FailureClass, Provider, ProviderUsageSnapshot, MAX_PROVIDER_GROUPS,
+};
 
 const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
 
@@ -18,6 +20,7 @@ pub enum OutcomeMetadata {
     Failed { class: FailureClass },
     CredentialsMissing,
     CliMissing,
+    NoQuota,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -55,6 +58,9 @@ pub struct SnapshotStore {
     pub schema_version: u32,
     pub claude: Option<ProviderRecord>,
     pub codex: Option<ProviderRecord>,
+    /// Added without a schema bump: files written before it simply lack the key.
+    #[serde(default)]
+    pub antigravity: Option<ProviderRecord>,
 }
 
 impl Default for SnapshotStore {
@@ -63,6 +69,7 @@ impl Default for SnapshotStore {
             schema_version: SNAPSHOT_SCHEMA_VERSION,
             claude: None,
             codex: None,
+            antigravity: None,
         }
     }
 }
@@ -104,6 +111,7 @@ impl SnapshotRepository {
         let previous = match record.provider {
             Provider::Claude => current.claude.as_ref(),
             Provider::Codex => current.codex.as_ref(),
+            Provider::Antigravity => current.antigravity.as_ref(),
         };
         if previous.is_some_and(|previous| record.revision <= previous.revision) {
             return Err(io::Error::new(
@@ -120,6 +128,10 @@ impl SnapshotRepository {
             },
             Provider::Codex => SnapshotStore {
                 codex: Some(record),
+                ..current
+            },
+            Provider::Antigravity => SnapshotStore {
+                antigravity: Some(record),
                 ..current
             },
         };
@@ -191,10 +203,38 @@ fn validate_store(store: &SnapshotStore) -> io::Result<()> {
             ));
         }
     }
+    if let Some(record) = &store.antigravity {
+        validate_record(record)?;
+        if record.provider != Provider::Antigravity {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "antigravity slot mismatch",
+            ));
+        }
+    }
     Ok(())
 }
 
 fn validate_record(record: &ProviderRecord) -> io::Result<()> {
+    let invalid_groups = record
+        .latest
+        .as_ref()
+        .and_then(|snapshot| snapshot.groups.as_ref())
+        .is_some_and(|groups| {
+            groups.len() > MAX_PROVIDER_GROUPS
+                || groups.iter().any(|name| !is_valid_group_name(name))
+        });
+    let invalid_group = record
+        .latest
+        .as_ref()
+        .and_then(|snapshot| snapshot.group.as_deref())
+        .is_some_and(|name| !is_valid_group_name(name));
+    if invalid_groups || invalid_group {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "snapshot groups invalid",
+        ));
+    }
     match (&record.last_outcome, &record.latest) {
         (OutcomeMetadata::Success, Some(snapshot)) => {
             if snapshot.provider != record.provider || snapshot.revision != record.revision {
@@ -239,16 +279,16 @@ fn validate_json_schema(value: &serde_json::Value, legacy: bool) -> io::Result<(
         if legacy {
             &["claude", "codex"]
         } else {
-            &["schema_version", "claude", "codex"]
+            &["schema_version", "claude", "codex", "antigravity"]
         },
     )?;
-    for key in ["claude", "codex"] {
+    for key in ["claude", "codex", "antigravity"] {
         if let Some(record) = value.get(key).filter(|value| !value.is_null()) {
             validate_keys(record, &["provider", "latest", "last_outcome", "revision"])?;
             let outcome = &record["last_outcome"];
             match outcome.get("kind").and_then(serde_json::Value::as_str) {
                 Some("failed") => validate_keys(outcome, &["kind", "class"])?,
-                Some("success" | "credentials_missing" | "cli_missing") => {
+                Some("success" | "credentials_missing" | "cli_missing" | "no_quota") => {
                     validate_keys(outcome, &["kind"])?;
                 }
                 _ => {
@@ -270,6 +310,8 @@ fn validate_json_schema(value: &serde_json::Value, legacy: bool) -> io::Result<(
                         "source",
                         "is_cached",
                         "revision",
+                        "groups",
+                        "group",
                     ],
                 )?;
                 for window in ["session", "weekly"] {

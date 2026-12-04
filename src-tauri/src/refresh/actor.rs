@@ -179,17 +179,32 @@ enum Command {
     Trigger(RefreshReason),
 }
 
+#[derive(Clone, Copy)]
+struct Automation {
+    enabled: bool,
+    refresh_revision: u64,
+}
+
 #[derive(Clone)]
 pub struct RefreshHandle {
     provider: Provider,
     commands: mpsc::Sender<Command>,
+    automation: watch::Sender<Automation>,
     state: watch::Receiver<ProviderState>,
 }
 
 impl RefreshHandle {
     pub fn spawn(collector: Arc<dyn Collector>, config: SchedulerConfig) -> Self {
+        Self::spawn_with_auto(collector, config, true)
+    }
+
+    pub(crate) fn spawn_with_auto(
+        collector: Arc<dyn Collector>,
+        config: SchedulerConfig,
+        auto: bool,
+    ) -> Self {
         let initial = ProviderState::initial(collector.provider());
-        Self::spawn_inner(collector, config, None, initial)
+        Self::spawn_inner(collector, config, None, initial, auto)
     }
 
     pub fn spawn_persistent(
@@ -197,11 +212,21 @@ impl RefreshHandle {
         config: SchedulerConfig,
         persistence: RefreshPersistence,
     ) -> std::io::Result<Self> {
+        Self::spawn_persistent_with_auto(collector, config, persistence, true)
+    }
+
+    pub(crate) fn spawn_persistent_with_auto(
+        collector: Arc<dyn Collector>,
+        config: SchedulerConfig,
+        persistence: RefreshPersistence,
+        auto: bool,
+    ) -> std::io::Result<Self> {
         let provider = collector.provider();
         let store = persistence.snapshots.load()?;
         let record = match provider {
             Provider::Claude => store.claude,
             Provider::Codex => store.codex,
+            Provider::Antigravity => store.antigravity,
         };
         let initial = record
             .map(provider_state_from_record)
@@ -211,6 +236,7 @@ impl RefreshHandle {
             config,
             Some(persistence),
             initial,
+            auto,
         ))
     }
 
@@ -219,15 +245,20 @@ impl RefreshHandle {
         config: SchedulerConfig,
         persistence: Option<RefreshPersistence>,
         initial: ProviderState,
+        auto: bool,
     ) -> Self {
         let provider = collector.provider();
         let (commands, receiver) = mpsc::channel(16);
         let (state_tx, state) = watch::channel(initial.clone());
+        let (automation, schedule) = watch::channel(Automation {
+            enabled: auto,
+            refresh_revision: 0,
+        });
         let actor = run(
-            provider,
             collector,
             config,
             receiver,
+            schedule,
             state_tx,
             initial,
             persistence,
@@ -243,6 +274,7 @@ impl RefreshHandle {
         Self {
             provider,
             commands,
+            automation,
             state,
         }
     }
@@ -262,30 +294,66 @@ impl RefreshHandle {
             .await
             .map_err(|_| "refresh actor stopped")
     }
+
+    pub(crate) fn set_auto_refresh(&self, enabled: bool, refresh_now: bool) {
+        self.automation.send_if_modified(|schedule| {
+            let refresh = enabled && (!schedule.enabled || refresh_now);
+            let changed = schedule.enabled != enabled || refresh;
+            schedule.enabled = enabled;
+            if refresh {
+                schedule.refresh_revision = schedule.refresh_revision.wrapping_add(1);
+            }
+            changed
+        });
+    }
 }
 
 async fn run(
-    provider: Provider,
     collector: Arc<dyn Collector>,
     config: SchedulerConfig,
     mut commands: mpsc::Receiver<Command>,
+    mut schedule: watch::Receiver<Automation>,
     state_tx: watch::Sender<ProviderState>,
     mut state: ProviderState,
     persistence: Option<RefreshPersistence>,
 ) {
-    let mut in_flight = Some(start_collect(Arc::clone(&collector)));
+    let provider = state.provider;
+    let (mut automation, mut in_flight) = {
+        let initial = schedule.borrow_and_update();
+        (
+            *initial,
+            initial
+                .enabled
+                .then(|| start_collect(Arc::clone(&collector))),
+        )
+    };
     let mut poll_deadline = Instant::now() + config.poll_interval;
     let mut debounce_deadline = None;
     let mut backoff_deadline = None;
     let mut ttl_deadline = initial_ttl_deadline(&state, config.ttl);
     let mut reset_deadline = state.snapshot.as_ref().and_then(next_reset_deadline);
     let mut consecutive_failures = 0_u32;
-    let mut refresh_pending = false;
+    let mut automatic_pending = false;
+    let mut trigger_pending = false;
     let mut pending_snapshot = None;
     let mut pending_history = VecDeque::new();
 
     loop {
         tokio::select! {
+            biased;
+            changed = schedule.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                let next = *schedule.borrow_and_update();
+                backoff_deadline = None;
+                if !next.enabled {
+                    automatic_pending = false;
+                } else if next.refresh_revision != automation.refresh_revision {
+                    automatic_pending |= start_automatic(&schedule, next.refresh_revision, &mut in_flight, &collector);
+                }
+                automation = next;
+            }
             result = await_collect(&mut in_flight) => {
                 in_flight = None;
                 state.revision = state.revision.saturating_add(1);
@@ -314,6 +382,11 @@ async fn run(
                         state.unavailable_reason = Some(UnavailableReason::NotInstalled);
                         schedule_backoff(&mut consecutive_failures, &mut backoff_deadline, config);
                     }
+                    Some(CollectionOutcome::NoQuota) => {
+                        state.failure_class = None;
+                        state.unavailable_reason = Some(UnavailableReason::NoQuota);
+                        schedule_backoff(&mut consecutive_failures, &mut backoff_deadline, config);
+                    }
                     Some(CollectionOutcome::Failed { class }) => {
                         state.failure_class = Some(class);
                         state.unavailable_reason = None;
@@ -327,10 +400,13 @@ async fn run(
                 }
                 poll_deadline = Instant::now() + config.poll_interval;
                 if persistence.is_some() {
-                    let outcome = if state.unavailable_reason == Some(UnavailableReason::NotSignedIn) { OutcomeMetadata::CredentialsMissing }
-                        else if state.unavailable_reason == Some(UnavailableReason::NotInstalled) { OutcomeMetadata::CliMissing }
-                        else if let Some(class) = state.failure_class { OutcomeMetadata::Failed { class } }
-                        else { OutcomeMetadata::Success };
+                    let outcome = match (state.unavailable_reason, state.failure_class) {
+                        (Some(UnavailableReason::NotSignedIn), _) => OutcomeMetadata::CredentialsMissing,
+                        (Some(UnavailableReason::NotInstalled), _) => OutcomeMetadata::CliMissing,
+                        (Some(UnavailableReason::NoQuota), _) => OutcomeMetadata::NoQuota,
+                        (None, Some(class)) => OutcomeMetadata::Failed { class },
+                        (None, None) => OutcomeMetadata::Success,
+                    };
                     let record = ProviderRecord { provider, latest: state.snapshot.clone(), last_outcome: outcome, revision: state.revision };
                     pending_snapshot = Some(record);
                     if let Some(snapshot) = fresh_sample {
@@ -346,26 +422,33 @@ async fn run(
                         &mut pending_history,
                     );
                 }
-                if refresh_pending {
-                    refresh_pending = false;
+                if trigger_pending {
                     start_if_idle(&mut in_flight, &collector);
+                } else if automatic_pending {
+                    start_automatic(&schedule, automation.refresh_revision, &mut in_flight, &collector);
                 }
+                trigger_pending = false;
+                automatic_pending = false;
             }
             command = commands.recv() => match command {
-                Some(Command::Trigger(_reason)) => debounce_deadline = Some(Instant::now() + config.debounce),
+                Some(Command::Trigger(reason)) => {
+                    if reason == RefreshReason::Manual || (automation.enabled && provider != Provider::Antigravity) {
+                        debounce_deadline = Some(Instant::now() + config.debounce);
+                    }
+                }
                 None => break,
             },
             () = sleep_optional(debounce_deadline), if debounce_deadline.is_some() => {
                 debounce_deadline = None;
-                refresh_pending = !start_if_idle(&mut in_flight, &collector);
+                trigger_pending = !start_if_idle(&mut in_flight, &collector);
             }
             () = time::sleep_until(poll_deadline) => {
                 poll_deadline = Instant::now() + config.poll_interval;
-                refresh_pending |= !start_if_idle(&mut in_flight, &collector);
+                automatic_pending |= start_automatic(&schedule, automation.refresh_revision, &mut in_flight, &collector);
             }
             () = sleep_optional(backoff_deadline), if backoff_deadline.is_some() => {
                 backoff_deadline = None;
-                refresh_pending |= !start_if_idle(&mut in_flight, &collector);
+                automatic_pending |= start_automatic(&schedule, automation.refresh_revision, &mut in_flight, &collector);
             }
             () = sleep_optional(ttl_deadline), if ttl_deadline.is_some() => {
                 ttl_deadline = None;
@@ -380,7 +463,7 @@ async fn run(
                 state.revision = state.revision.saturating_add(1);
                 state.reset_pending = true;
                 state_tx.send_replace(state.clone());
-                refresh_pending |= !start_if_idle(&mut in_flight, &collector);
+                automatic_pending |= start_automatic(&schedule, automation.refresh_revision, &mut in_flight, &collector);
             }
         }
     }
@@ -452,6 +535,7 @@ fn provider_state_from_record(record: ProviderRecord) -> ProviderState {
         OutcomeMetadata::Failed { class } => (Some(class), None),
         OutcomeMetadata::CredentialsMissing => (None, Some(UnavailableReason::NotSignedIn)),
         OutcomeMetadata::CliMissing => (None, Some(UnavailableReason::NotInstalled)),
+        OutcomeMetadata::NoQuota => (None, Some(UnavailableReason::NoQuota)),
     };
     let snapshot = record.latest.map(|mut snapshot| {
         snapshot.is_cached = true;
@@ -497,6 +581,19 @@ fn start_if_idle(
     }
 }
 
+fn start_automatic(
+    schedule: &watch::Receiver<Automation>,
+    seen_revision: u64,
+    in_flight: &mut Option<JoinHandle<CollectionOutcome>>,
+    collector: &Arc<dyn Collector>,
+) -> bool {
+    // Settings can change while synchronous persistence delays the actor.
+    let current = schedule.borrow();
+    current.enabled
+        && current.refresh_revision == seen_revision
+        && !start_if_idle(in_flight, collector)
+}
+
 async fn await_collect(
     in_flight: &mut Option<JoinHandle<CollectionOutcome>>,
 ) -> Option<CollectionOutcome> {
@@ -540,14 +637,17 @@ fn deterministic_jitter(attempt: u32, maximum: Duration) -> Duration {
 }
 
 fn next_reset_deadline(snapshot: &ProviderUsageSnapshot) -> Option<Instant> {
+    let now = OffsetDateTime::now_utc();
     let reset = snapshot
         .session
         .as_ref()
         .and_then(|window| window.resets_at)
         .into_iter()
         .chain(snapshot.weekly.as_ref().and_then(|window| window.resets_at))
+        // Antigravity can return a past reset again after a refresh.
+        .filter(|reset| snapshot.provider != Provider::Antigravity || *reset > now)
         .min()?;
-    let duration = reset - OffsetDateTime::now_utc();
+    let duration = reset - now;
     if duration.is_negative() {
         return Some(Instant::now());
     }

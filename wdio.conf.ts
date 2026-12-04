@@ -20,6 +20,13 @@ const driverProvider = 'embedded';
 
 export const config: Options.Testrunner = {
   runner: 'local',
+  // native-smoke already starts the display itself (`xvfb-run` on X11, Weston on
+  // Wayland). WebdriverIO's automatic wrapper breaks the worker's IPC channel on
+  // GitHub runners (`write EINVAL`).
+  autoXvfb: false,
+  // `info` logs every WebDriver command with its full injected script, which
+  // made each CI job log hundreds of KB; failures still print via the reporter.
+  logLevel: 'warn',
   specs: ['./tests/e2e/native.spec.ts'],
   maxInstances: 1,
   framework: 'mocha',

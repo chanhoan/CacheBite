@@ -9,32 +9,43 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from './App.svelte';
 import type {
   AppGateway,
+  AppSettings,
   ProviderBackendStateWire,
   UpdateStateWire,
 } from './lib/api/gateway';
 import type { NotificationAdapter } from './lib/interaction/notificationPolicy';
-import { OVERLAY_BOUNDS_FACTOR } from './lib/components/orbitPath';
+
+const MIN = 60_000;
+const inMinutes = (minutes: number) =>
+  new Date(Date.now() + minutes * MIN).toISOString();
 
 const active = (
-  provider: 'claude' | 'codex',
+  provider: ProviderBackendStateWire['provider'],
   revision = 1,
-  usedPercent = provider === 'claude' ? 91 : 20,
+  session = provider === 'claude' ? 64 : 41,
+  weekly = provider === 'claude' ? 81 : 58,
+  capturedAt = new Date().toISOString(),
 ): ProviderBackendStateWire => ({
   provider,
   revision,
   snapshot: {
     provider,
-    plan_type: 'Pro',
+    plan_type: provider === 'claude' ? 'Max' : 'Plus',
     session: {
-      used_percent: usedPercent,
+      used_percent: session,
       window_minutes: 300,
-      resets_at: null,
+      resets_at: inMinutes(72),
     },
-    weekly: { used_percent: 40, window_minutes: 10_080, resets_at: null },
-    captured_at: new Date().toISOString(),
+    weekly: {
+      used_percent: weekly,
+      window_minutes: 10_080,
+      resets_at: inMinutes(2 * 1440 + 240),
+    },
+    captured_at: capturedAt,
     source: provider === 'claude' ? 'oauth_api' : 'cli_rpc',
     is_cached: false,
     revision,
+    groups: provider === 'antigravity' ? ['Gemini Models', 'Other'] : null,
   },
   failure_class: null,
   unavailable_reason: null,
@@ -42,10 +53,38 @@ const active = (
   reset_pending: false,
 });
 
+const noSnapshot = (
+  provider: ProviderBackendStateWire['provider'],
+  reason: ProviderBackendStateWire['unavailable_reason'],
+): ProviderBackendStateWire => ({
+  provider,
+  revision: 1,
+  snapshot: null,
+  failure_class: null,
+  unavailable_reason: reason,
+  expired: false,
+  reset_pending: false,
+});
+
+const baseSettings: AppSettings = {
+  schemaVersion: 8,
+  selectedProviders: ['claude'],
+  selectedPetId: 'bite',
+  bubblesEnabled: true,
+  startAtLogin: false,
+  notificationsEnabled: false,
+  secondaryNotificationsEnabled: false,
+  antigravityGroup: null,
+  displayAs: 'remaining',
+  desktopStyle: 'compact',
+  appearance: 'auto',
+  biteWander: true,
+  logicalPosition: { x: 0, y: 0 },
+};
+
 // jsdom has no `PointerEvent`, so gestures are driven with plain events that
 // carry the fields the overlay reads. `buttons` defaults to a held primary
-// button: a real pointer event always carries a number, and leaving it
-// undefined would let `pointerButtonsReleased` pass for the wrong reason.
+// button so `pointerButtonsReleased` never passes for the wrong reason.
 const pointerEvent = (
   type: string,
   x: number,
@@ -63,104 +102,94 @@ const pointerEvent = (
   return event;
 };
 
-// A package with a distinct asset per key. The shared fixture declares only
-// `idle`, so every key would resolve to the same src and a stuck drag latch
-// would be invisible in the rendered image ??`dragging` above all.
-const distinctPetPackage: Awaited<ReturnType<AppGateway['getPetPackage']>> = {
-  manifest: {
-    id: 'fixture-pet',
-    displayName: 'Fixture Pet',
-    defaultSize: { width: 160, height: 160 },
-    animations: {
-      idle: { type: 'image', source: 'idle.svg' },
-      idle_critical: { type: 'image', source: 'idle_critical.svg' },
-      dragging: { type: 'image', source: 'dragging.svg' },
-    },
-    states: {
-      idle: 'idle',
-      idle_critical: 'idle_critical',
-      dragging: 'dragging',
-    },
-  },
-  assetBaseUrl: 'asset://localhost/pets/fixture-pet/',
-};
-
-const fixture = () => {
+const fixture = (settings: Partial<AppSettings> = {}) => {
   let listener: (state: ProviderBackendStateWire) => void = () => undefined;
-  let settingsListener: (
-    settings: Awaited<ReturnType<AppGateway['getSettings']>>,
-  ) => void = () => undefined;
+  let settingsListener: (settings: AppSettings) => void = () => undefined;
   let updateListener: (state: UpdateStateWire) => void = () => undefined;
+  let refreshingListener: (
+    provider: 'claude' | 'codex' | 'antigravity',
+  ) => void = () => undefined;
   const gateway: AppGateway = {
+    getHostMetrics: vi.fn(async () => ({
+      cpu: { used_percent: 24, level: 'normal' as const },
+      ram: { used_percent: 77, level: 'warning' as const },
+      disk: { used_percent: 94, level: 'danger' as const },
+      volumes: [
+        {
+          volume_number: 1,
+          used_percent: 94,
+          level: 'danger' as const,
+          total_bytes: 512e9,
+          available_bytes: 32e9,
+        },
+      ],
+    })),
     getCollectorMode: vi.fn().mockResolvedValue({
       claude: 'fixture',
       codex: 'fixture',
+      antigravity: 'fixture',
     }),
     getProviderStates: vi.fn(async () => ({
       claude: active('claude'),
       codex: active('codex'),
+      antigravity: noSnapshot('antigravity', 'not_installed'),
     })),
     listenProviderStates: vi.fn(async (next) => {
       listener = next;
       return () => undefined;
     }),
-    getSettings: vi.fn(async () => ({
-      schemaVersion: 6,
-      primaryProvider: 'claude' as const,
-      selectedPetId: 'tabby',
-      bubblesEnabled: true,
-      startAtLogin: false,
-      notificationsEnabled: false,
-      secondaryNotificationsEnabled: false,
-      ringMode: 'single' as const,
-      logicalPosition: { x: 0, y: 0 },
-    })),
+    listenProviderRefreshing: vi.fn(async (next) => {
+      refreshingListener = next;
+      return () => undefined;
+    }),
+    getSettings: vi.fn(async () => ({ ...baseSettings, ...settings })),
     listenSettings: vi.fn(async (next) => {
       settingsListener = next;
       return () => undefined;
     }),
     getPetPackage: vi.fn(async () => ({
       manifest: {
-        id: 'fixture-pet',
-        displayName: 'Fixture Pet',
-        defaultSize: { width: 160, height: 160 },
-        animations: { idle: { type: 'image', source: 'idle.svg' } },
+        id: 'bite',
+        displayName: 'Bite',
+        defaultSize: { width: 128, height: 128 },
+        animations: {
+          idle: { type: 'image', source: 'idle.png' },
+          click: {
+            type: 'frames',
+            frames: ['click-0.png', 'click-1.png'],
+            frameDurationMs: 83,
+          },
+          drag: { type: 'image', source: 'drag.png' },
+          warn: { type: 'image', source: 'warn.png' },
+        },
         states: {},
       },
-      assetBaseUrl: 'asset://localhost/pets/fixture-pet/',
+      assetBaseUrl: 'asset://localhost/pets/bite/',
     })),
-    listPetPackages: vi.fn(async () => [
-      { id: 'corgi', displayName: 'Corgi' },
-      { id: 'tabby', displayName: 'Tabby' },
-    ]),
     getPlatformCapabilities: vi.fn(async () => ({
-      os: 'linux' as const,
+      os: 'windows' as const,
       always_on_top: { status: 'available' as const },
       fullscreen_detection: { status: 'available' as const },
       autostart: { status: 'available' as const },
       hide_show_hotkey: { status: 'available' as const },
     })),
-    updateSettings: vi.fn(async (settings) => settings),
-    getHistory: vi.fn(async () => ({
-      claude: [
-        {
-          capturedAt: '2026-07-17T00:00:00Z',
-          session: { usedPercent: 91, startsNewSegment: false },
-          weekly: null,
-        },
-      ],
-      codex: [],
-    })),
+    updateSettings: vi.fn(async (next) => next),
     refreshProvider: vi.fn(async () => undefined),
     startDragging: vi.fn(async () => undefined),
     listenPositionMoved: vi.fn(async () => () => undefined),
     togglePanel: vi.fn(async () => 'shown' as const),
+    openPanel: vi.fn(async () => undefined),
+    fitOverlay: vi.fn(async () => ({
+      horizontal: 'right' as const,
+      vertical: 'up' as const,
+    })),
+    updateTray: vi.fn(async () => undefined),
     showPetMenu: vi.fn(async () => undefined),
     resizePanel: vi.fn(async () => undefined),
     hidePanel: vi.fn(async () => undefined),
     quit: vi.fn(async () => undefined),
     getUpdateState: vi.fn(async () => ({
-      currentVersion: '0.1.0-test',
+      currentVersion: '2.0.0',
       status: { status: 'up_to_date' as const },
     })),
     listenUpdateState: vi.fn(async (next) => {
@@ -172,10 +201,11 @@ const fixture = () => {
   };
   return {
     gateway,
-    emitUpdate: (state: UpdateStateWire) => updateListener(state),
     emit: (state: ProviderBackendStateWire) => listener(state),
-    emitSettings: (settings: Awaited<ReturnType<AppGateway['getSettings']>>) =>
-      settingsListener(settings),
+    emitSettings: (next: AppSettings) => settingsListener(next),
+    emitUpdate: (state: UpdateStateWire) => updateListener(state),
+    emitRefreshing: (provider: 'claude' | 'codex' | 'antigravity') =>
+      refreshingListener(provider),
   };
 };
 
@@ -186,193 +216,442 @@ const notifications: NotificationAdapter = {
   send: vi.fn(async () => undefined),
 };
 
-describe('application composition root', () => {
+const renderApp = (
+  gateway: AppGateway,
+  adapter: NotificationAdapter = notifications,
+) => render(App, { props: { gateway, notificationAdapter: adapter } });
+
+const asPanel = () => window.history.replaceState({}, '', '/?window=panel');
+const capsule = () => screen.findByRole('group', { name: /Tightest limit/ });
+const bite = () =>
+  screen.findByRole('button', { name: /Bite\. Click for details/ });
+const openSettings = async () => {
+  await screen.findByRole('button', { name: 'Settings' });
+  await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+};
+
+describe('overlay window', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
     window.history.replaceState({}, '', '/');
+    document.documentElement.removeAttribute('data-theme');
   });
 
-  it('hydrates overlay and toggles the panel only on a circular-surface double-click', async () => {
-    const { gateway, emit } = fixture();
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    expect(await screen.findByLabelText('CacheBite pet status')).toBeTruthy();
+  it('hydrates the Compact capsule with the tightest limit and host summary', async () => {
+    const { gateway } = fixture({ selectedProviders: ['claude', 'codex'] });
+    renderApp(gateway);
+
+    expect((await capsule()).getAttribute('aria-label')).toBe(
+      'Tightest limit: Claude weekly, 19 percent left',
+    );
+    expect(screen.getByText('19%')).toBeTruthy();
+    expect(screen.getByText('Claude · weekly')).toBeTruthy();
     expect(
       screen
         .getByLabelText('CacheBite')
         .getAttribute('data-collector-mode-claude'),
     ).toBe('fixture');
-    expect(screen.queryByText('CacheBite is starting')).toBeNull();
-    expect(gateway.getHistory).not.toHaveBeenCalled();
-    emit(active('claude', 0));
-    const overlay = screen.getByTestId('overlay-pointer-surface');
-    await fireEvent.pointerDown(overlay, { clientX: 10, clientY: 10 });
-    await fireEvent.pointerUp(overlay, { clientX: 12, clientY: 10 });
-    expect(gateway.togglePanel).not.toHaveBeenCalled();
-    await fireEvent.dblClick(overlay);
-    await fireEvent.dblClick(overlay);
-    await fireEvent.dblClick(overlay);
-    expect(gateway.togglePanel).toHaveBeenCalledTimes(3);
-    expect(
-      screen.getByLabelText('CacheBite').getAttribute('data-platform'),
-    ).toBe('linux');
-    expect(gateway.getPlatformCapabilities).toHaveBeenCalledOnce();
-  });
-
-  it('does not perform a forbidden settings write during overlay startup', async () => {
-    const { gateway } = fixture();
-    vi.mocked(gateway.getSettings).mockResolvedValue({
-      ...(await gateway.getSettings()),
-      primaryProvider: 'codex',
-      selectedPetId: 'tabby',
-    });
-
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-
-    await screen.findByLabelText('CacheBite pet status');
     expect(gateway.updateSettings).not.toHaveBeenCalled();
-    expect(gateway.getPetPackage).toHaveBeenCalledOnce();
+    await waitFor(() => expect(gateway.getHostMetrics).toHaveBeenCalled());
   });
 
-  it('shows a Pet diagnostic instead of crashing on an invalid package root', async () => {
-    const { gateway } = fixture();
-    vi.mocked(gateway.getPetPackage).mockResolvedValue({
-      ...(await gateway.getPetPackage()),
-      assetBaseUrl: 'https://example.com/pets/cat/',
-    });
+  it('opens the card on hover and collapses six seconds after the pointer leaves', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { gateway } = fixture({ selectedProviders: ['claude', 'codex'] });
+    renderApp(gateway);
+    await capsule();
+    const stage = document.querySelector('.stage') as HTMLElement;
 
-    render(App, { props: { gateway, notificationAdapter: notifications } });
+    await fireEvent.pointerEnter(stage);
+    expect(
+      await screen.findByText('Claude weekly is getting low'),
+    ).toBeTruthy();
+    expect(screen.getByText('RAM')).toBeTruthy();
 
-    expect(await screen.findByText('Pet package unavailable')).toBeTruthy();
-    expect(screen.queryByText('CacheBite is starting')).toBeNull();
-  });
-
-  it('reloads the running overlay pet when another window changes the primary provider', async () => {
-    const { gateway, emitSettings } = fixture();
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    await screen.findByLabelText('CacheBite pet status');
-    await waitFor(() => expect(gateway.listenSettings).toHaveBeenCalledOnce());
-
-    emitSettings({
-      ...(await gateway.getSettings()),
-      primaryProvider: 'codex',
-      selectedPetId: 'corgi',
-    });
-
-    await waitFor(() => expect(gateway.getPetPackage).toHaveBeenCalledTimes(2));
-  });
-
-  it('renders a retry action when provider startup fails and recovers on retry', async () => {
-    const { gateway } = fixture();
-    vi.mocked(gateway.getProviderStates)
-      .mockRejectedValueOnce(new Error('native startup failed'))
-      .mockResolvedValueOnce({
-        claude: active('claude'),
-        codex: active('codex'),
-      });
-
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-
-    expect(await screen.findByText('CacheBite could not start')).toBeTruthy();
-    expect(screen.queryByText('CacheBite is starting')).toBeNull();
-    await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByLabelText('CacheBite pet status')).toBeTruthy();
-    expect(gateway.getProviderStates).toHaveBeenCalledTimes(2);
-  });
-
-  it('becomes ready even when a nonessential native listener never resolves', async () => {
-    const { gateway } = fixture();
-    vi.mocked(gateway.listenProviderStates).mockImplementation(
-      () => new Promise(() => undefined),
+    await fireEvent.pointerLeave(stage);
+    await vi.advanceTimersByTimeAsync(5_900);
+    expect(screen.queryByText('Claude weekly is getting low')).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(200);
+    await waitFor(() =>
+      expect(screen.queryByText('Claude weekly is getting low')).toBeNull(),
     );
-
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-
-    expect(await screen.findByLabelText('CacheBite pet status')).toBeTruthy();
-    expect(screen.queryByText('CacheBite is starting')).toBeNull();
   });
 
-  it('cleans the provider listener without blocking readiness when position listener registration fails', async () => {
-    const { gateway } = fixture();
-    const providerCleanup = vi.fn();
-    vi.mocked(gateway.listenProviderStates).mockResolvedValue(providerCleanup);
-    vi.mocked(gateway.listenPositionMoved).mockRejectedValue(
-      new Error('position listener failed'),
-    );
-
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-
-    expect(await screen.findByLabelText('CacheBite pet status')).toBeTruthy();
-    await waitFor(() => expect(providerCleanup).toHaveBeenCalledOnce());
-  });
-
-  it('isolates listener cleanup failures after startup', async () => {
-    const { gateway } = fixture();
-    const order: string[] = [];
-    const providerCleanup = vi.fn(() => {
-      order.push('cleanup');
-      throw new Error('provider cleanup failed');
+  it('opens the card for six seconds when the tightest limit passes 80 %', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { gateway, emit } = fixture();
+    vi.mocked(gateway.getProviderStates).mockResolvedValue({
+      claude: active('claude', 1, 20, 30),
+      codex: active('codex'),
+      antigravity: noSnapshot('antigravity', 'not_installed'),
     });
-    vi.mocked(gateway.listenProviderStates)
-      .mockResolvedValueOnce(providerCleanup)
-      .mockResolvedValueOnce(() => undefined);
-    vi.mocked(gateway.listenPositionMoved)
-      .mockRejectedValueOnce(new Error('position listener failed'))
-      .mockResolvedValueOnce(() => undefined);
-    vi.mocked(gateway.getProviderStates).mockImplementation(async () => {
-      order.push('startup');
-      return { claude: active('claude'), codex: active('codex') };
-    });
-
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-
-    expect(await screen.findByLabelText('CacheBite pet status')).toBeTruthy();
-    await waitFor(() => expect(order).toEqual(['startup', 'cleanup']));
-  });
-
-  it('cleans a provider listener that resolves after unmount', async () => {
-    const { gateway } = fixture();
-    let resolveListener!: (cleanup: () => void) => void;
-    vi.mocked(gateway.listenProviderStates).mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolveListener = resolve;
-        }),
-    );
-    const view = render(App, {
-      props: { gateway, notificationAdapter: notifications },
-    });
+    renderApp(gateway);
+    await capsule();
     await waitFor(() =>
       expect(gateway.listenProviderStates).toHaveBeenCalled(),
     );
-    view.unmount();
-    const lateCleanup = vi.fn();
 
-    resolveListener(lateCleanup);
-
-    await waitFor(() => expect(lateCleanup).toHaveBeenCalledOnce());
+    emit(active('claude', 2, 20, 82));
+    expect(
+      await screen.findByText('Claude weekly is getting low'),
+    ).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(6_100);
+    await waitFor(() =>
+      expect(screen.queryByText('Claude weekly is getting low')).toBeNull(),
+    );
   });
 
-  it('attempts position cleanup even when provider cleanup throws', async () => {
+  it('pins the card on a single click and toggles the panel on a double-click', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const { gateway } = fixture();
-    const providerCleanup = vi.fn(() => {
-      throw new Error('provider cleanup failed');
+    renderApp(gateway);
+    const target = await bite();
+
+    await fireEvent(target, pointerEvent('pointerdown', 10, 10));
+    await fireEvent(target, pointerEvent('pointerup', 10, 10, 0));
+    await vi.advanceTimersByTimeAsync(350);
+    expect(
+      await screen.findByText('Claude weekly is getting low'),
+    ).toBeTruthy();
+    expect(gateway.togglePanel).not.toHaveBeenCalled();
+
+    await fireEvent(target, pointerEvent('pointerdown', 10, 10));
+    await fireEvent(target, pointerEvent('pointerup', 10, 10, 0));
+    await fireEvent(target, pointerEvent('pointerdown', 10, 10));
+    await fireEvent(target, pointerEvent('pointerup', 10, 10, 0));
+    await vi.advanceTimersByTimeAsync(350);
+    expect(gateway.togglePanel).toHaveBeenCalledOnce();
+    // The double-click's own first click must not also unpin the card.
+    expect(screen.getByText('Claude weekly is getting low')).toBeTruthy();
+  });
+
+  it('opens the popover on a single click in the Full style', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { gateway } = fixture({ desktopStyle: 'full' });
+    renderApp(gateway);
+    const target = await bite();
+
+    await fireEvent(target, pointerEvent('pointerdown', 10, 10));
+    await fireEvent(target, pointerEvent('pointerup', 10, 10, 0));
+    await vi.advanceTimersByTimeAsync(350);
+
+    expect(gateway.openPanel).toHaveBeenCalledOnce();
+    expect(screen.getByText('weekly left')).toBeTruthy();
+  });
+
+  it('shows a refresh started in the popover as Bite nibbling and the spinner', async () => {
+    const { gateway, emit, emitRefreshing } = fixture({
+      selectedProviders: ['codex'],
     });
-    const positionCleanup = vi.fn();
-    vi.mocked(gateway.listenProviderStates).mockResolvedValue(providerCleanup);
-    vi.mocked(gateway.listenPositionMoved).mockResolvedValue(positionCleanup);
-    const view = render(App, {
-      props: { gateway, notificationAdapter: notifications },
-    });
-    await screen.findByLabelText('CacheBite pet status');
+    renderApp(gateway);
+    await capsule();
     await waitFor(() =>
-      expect(gateway.listenPositionMoved).toHaveBeenCalledOnce(),
+      expect(gateway.listenProviderRefreshing).toHaveBeenCalled(),
     );
 
-    view.unmount();
+    emitRefreshing('codex');
 
-    expect(providerCleanup).toHaveBeenCalledOnce();
-    expect(positionCleanup).toHaveBeenCalledOnce();
+    expect(await screen.findByText('Refreshing…')).toBeTruthy();
+    expect(screen.getByText('Reading 1 provider')).toBeTruthy();
+    expect(document.querySelector('.stage')?.getAttribute('data-clip')).toBe(
+      'nibble',
+    );
+
+    emit(active('codex', 2));
+    await waitFor(() => expect(screen.queryByText('Refreshing…')).toBeNull());
+  });
+
+  it('starts with Bite asleep and the capsule checking until usage arrives', async () => {
+    const { gateway, emit } = fixture();
+    vi.mocked(gateway.getProviderStates).mockResolvedValue({
+      claude: { ...noSnapshot('claude', null), revision: 0 },
+      codex: { ...noSnapshot('codex', null), revision: 0 },
+      antigravity: noSnapshot('antigravity', 'not_installed'),
+    });
+    renderApp(gateway);
+    expect(await screen.findByText('Checking…')).toBeTruthy();
+    expect(screen.queryByText('Bite is napping')).toBeNull();
+    expect(document.querySelector('.stage')?.getAttribute('data-clip')).toBe(
+      'sleep',
+    );
+    // Moving the pointer does not wake Bite while there is nothing to show.
+    await fireEvent.pointerMove(
+      document.querySelector('.stage') as HTMLElement,
+    );
+    expect(document.querySelector('.stage')?.getAttribute('data-clip')).toBe(
+      'sleep',
+    );
+    await waitFor(() =>
+      expect(gateway.listenProviderStates).toHaveBeenCalled(),
+    );
+
+    emit(active('claude', 1, 20, 30));
+
+    await waitFor(() =>
+      expect(document.querySelector('.stage')?.getAttribute('data-clip')).toBe(
+        'idle',
+      ),
+    );
+  });
+
+  it('names the first provider instead of checking when none can be read', async () => {
+    const { gateway } = fixture();
+    vi.mocked(gateway.getProviderStates).mockResolvedValue({
+      claude: noSnapshot('claude', 'not_signed_in'),
+      codex: noSnapshot('codex', 'not_signed_in'),
+      antigravity: noSnapshot('antigravity', 'not_installed'),
+    });
+    renderApp(gateway);
+    expect(
+      await screen.findByRole('group', { name: 'Claude · Sign in needed' }),
+    ).toBeTruthy();
+    expect(screen.getByText('Open for details')).toBeTruthy();
+    expect(screen.queryByText('Checking…')).toBeNull();
+    expect(document.querySelector('.capsule .spinner')).toBeNull();
+  });
+
+  it('dims the capsule number and drops the walking room when the card opens', async () => {
+    const { gateway } = fixture();
+    vi.mocked(gateway.getProviderStates).mockResolvedValue({
+      claude: {
+        ...active('claude'),
+        failure_class: 'network',
+      },
+      codex: active('codex'),
+      antigravity: noSnapshot('antigravity', 'not_installed'),
+    });
+    renderApp(gateway);
+    await capsule();
+    expect(document.querySelector('.head-value.dimmed')).not.toBeNull();
+    expect(document.querySelector('.bite-cell.expanded')).toBeNull();
+
+    await fireEvent.pointerEnter(
+      document.querySelector('.stage') as HTMLElement,
+    );
+    await screen.findByRole('button', { name: 'Open details' });
+    expect(document.querySelector('.bite-cell.expanded')).not.toBeNull();
+  });
+
+  it('opens the panel from the Compact card', async () => {
+    const { gateway } = fixture();
+    renderApp(gateway);
+    await capsule();
+    await fireEvent.pointerEnter(
+      document.querySelector('.stage') as HTMLElement,
+    );
+    await fireEvent.click(
+      await screen.findByRole('button', { name: 'Open details' }),
+    );
+    expect(gateway.openPanel).toHaveBeenCalledOnce();
+  });
+
+  it('mirrors the tightest limit to the tray only in the Minimal style', async () => {
+    const minimal = fixture({ desktopStyle: 'minimal' });
+    renderApp(minimal.gateway);
+    expect(
+      await screen.findByRole('group', { name: /Bite, warn, 19%/ }),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(minimal.gateway.updateTray).toHaveBeenCalledWith({
+        title: '19%',
+        tooltip: 'Claude weekly · 19% left',
+        busy: false,
+      }),
+    );
+    cleanup();
+
+    const compact = fixture();
+    renderApp(compact.gateway);
+    await capsule();
+    expect(compact.gateway.updateTray).not.toHaveBeenCalled();
+  });
+
+  it('follows a style and appearance change from another window', async () => {
+    const { gateway, emitSettings } = fixture();
+    renderApp(gateway);
+    await capsule();
+    await waitFor(() => expect(gateway.listenSettings).toHaveBeenCalled());
+
+    emitSettings({ ...baseSettings, desktopStyle: 'full', appearance: 'dark' });
+
+    expect(await screen.findByText('weekly left')).toBeTruthy();
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+  });
+
+  it('starts native dragging once and lifts Bite while dragging', async () => {
+    const { gateway } = fixture();
+    renderApp(gateway);
+    const target = await bite();
+
+    await fireEvent(target, pointerEvent('pointerdown', 10, 10));
+    await fireEvent(target, pointerEvent('pointermove', 20, 10));
+    await fireEvent(target, pointerEvent('pointermove', 30, 10));
+
+    expect(gateway.startDragging).toHaveBeenCalledOnce();
+    expect(document.querySelector('.stage')?.getAttribute('data-clip')).toBe(
+      'drag',
+    );
+    expect(document.querySelector('.island.lifted')).not.toBeNull();
+  });
+
+  it('saves window moves only while the user drags, plus a short settle', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { gateway } = fixture();
+    renderApp(gateway);
+    const target = await bite();
+    await waitFor(() => expect(gateway.listenPositionMoved).toHaveBeenCalled());
+    const isUserMove = vi.mocked(gateway.listenPositionMoved).mock
+      .calls[0]?.[2] as () => boolean;
+    // A layout move, e.g. the Compact card growing upward.
+    expect(isUserMove()).toBe(false);
+
+    await fireEvent(target, pointerEvent('pointerdown', 10, 10));
+    await fireEvent(target, pointerEvent('pointermove', 30, 10));
+    expect(isUserMove()).toBe(true);
+
+    await fireEvent(window, new Event('blur'));
+    expect(isUserMove()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1_001);
+    expect(isUserMove()).toBe(false);
+    vi.useRealTimers();
+  });
+
+  it('releases the drag when the OS swallows pointerup, on blur, or on the next press', async () => {
+    const { gateway } = fixture();
+    renderApp(gateway);
+    const target = await bite();
+    const stage = () => document.querySelector('.stage');
+    const drag = async () => {
+      await fireEvent(target, pointerEvent('pointerdown', 10, 10));
+      await fireEvent(target, pointerEvent('pointermove', 30, 10));
+      expect(stage()?.getAttribute('data-clip')).toBe('drag');
+    };
+
+    await drag();
+    await fireEvent(window, pointerEvent('pointermove', 30, 10, 0));
+    expect(stage()?.getAttribute('data-clip')).not.toBe('drag');
+
+    await drag();
+    await fireEvent(window, new Event('blur'));
+    expect(stage()?.getAttribute('data-clip')).not.toBe('drag');
+
+    await drag();
+    await fireEvent(target, pointerEvent('pointerdown', 10, 10, 2, 2));
+    expect(stage()?.getAttribute('data-clip')).not.toBe('drag');
+  });
+
+  it('requests the native menu on right-click without opening a drag', async () => {
+    const { gateway } = fixture();
+    renderApp(gateway);
+    const target = await bite();
+
+    await fireEvent(target, pointerEvent('pointerdown', 10, 10, 2, 2));
+    await fireEvent(target, pointerEvent('pointermove', 40, 10, 2));
+    await fireEvent.contextMenu(target);
+
+    expect(gateway.showPetMenu).toHaveBeenCalledOnce();
+    expect(gateway.startDragging).not.toHaveBeenCalled();
+  });
+
+  it('reports its measured size so the window grows toward the screen', async () => {
+    let notify = () => {};
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          notify = () => callback([], this as unknown as ResizeObserver);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const { gateway } = fixture();
+    vi.mocked(gateway.fitOverlay).mockResolvedValue({
+      horizontal: 'left',
+      vertical: 'down',
+    });
+    renderApp(gateway);
+    await capsule();
+    const stage = document.querySelector('.stage') as HTMLElement;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 300,
+      bottom: 52,
+      width: 299.4,
+      height: 51.2,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    notify();
+
+    await waitFor(() =>
+      expect(gateway.fitOverlay).toHaveBeenCalledWith(
+        { width: 300, height: 52 },
+        expect.objectContaining({ width: expect.any(Number) }),
+        false,
+      ),
+    );
+    // The content grew left, so Bite now stands on the capsule's right.
+    await waitFor(() =>
+      expect(
+        (document.querySelector('.island') as HTMLElement).style.flexDirection,
+      ).toBe('row-reverse'),
+    );
+    // Same window size, Bite on the other side: measured again so the native
+    // side keeps Bite where it was dropped. Only once — no ping-pong.
+    await waitFor(() =>
+      expect(gateway.fitOverlay).toHaveBeenLastCalledWith(
+        { width: 300, height: 52 },
+        expect.any(Object),
+        true,
+      ),
+    );
+    expect(
+      vi.mocked(gateway.fitOverlay).mock.calls.filter((call) => call[2]),
+    ).toHaveLength(1);
+  });
+
+  it('shows a diagnostic for an invalid pet package and still renders usage', async () => {
+    const { gateway } = fixture();
+    vi.mocked(gateway.getPetPackage).mockResolvedValue({
+      manifest: { id: '../bad' },
+      assetBaseUrl: 'asset://localhost/pets/bad/',
+    });
+    renderApp(gateway);
+    expect(await screen.findByText('Pet package unavailable')).toBeTruthy();
+    expect(await capsule()).toBeTruthy();
+  });
+
+  it('retires the speech bubble once its deadline passes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { gateway, emit } = fixture();
+    vi.mocked(gateway.getProviderStates).mockResolvedValue({
+      claude: active('claude', 1, 91, 40),
+      codex: active('codex'),
+      antigravity: noSnapshot('antigravity', 'not_installed'),
+    });
+    renderApp(gateway);
+    await capsule();
+    await waitFor(() =>
+      expect(gateway.listenProviderStates).toHaveBeenCalled(),
+    );
+
+    emit(active('claude', 2, 100, 40));
+    expect(
+      await screen.findByRole('button', { name: '5-hour usage is exhausted' }),
+    ).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(8_100);
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: '5-hour usage is exhausted' }),
+      ).toBeNull(),
+    );
   });
 
   it('shows a fixed diagnostic when position persistence fails', async () => {
@@ -384,11 +663,9 @@ describe('application composition root', () => {
         return () => undefined;
       },
     );
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    await screen.findByLabelText('CacheBite pet status');
-    await waitFor(() =>
-      expect(gateway.listenPositionMoved).toHaveBeenCalledOnce(),
-    );
+    renderApp(gateway);
+    await capsule();
+    await waitFor(() => expect(gateway.listenPositionMoved).toHaveBeenCalled());
 
     reportFailure('position_save_failed');
 
@@ -396,371 +673,491 @@ describe('application composition root', () => {
       await screen.findByText('Window position could not be saved'),
     ).toBeTruthy();
   });
+});
 
-  it('treats reset-pending backend state as unknown before retained snapshot data', async () => {
-    window.history.replaceState({}, '', '/?window=panel');
-    const { gateway } = fixture();
-    const retained = active('claude', 2, 91);
-    vi.mocked(gateway.getProviderStates).mockResolvedValue({
-      claude: { ...retained, reset_pending: true },
-      codex: active('codex'),
-    });
-
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-
-    expect(await screen.findAllByText('Pro')).toHaveLength(2);
-    expect(screen.getAllByText('Unknown').length).toBeGreaterThanOrEqual(2);
+describe('startup and listeners', () => {
+  afterEach(() => {
+    cleanup();
+    window.history.replaceState({}, '', '/');
   });
 
-  it('starts native dragging once when pointer movement crosses the threshold', async () => {
+  it('retries a startup read rejected while native setup is still running', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const { gateway } = fixture();
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    const overlay = await screen.findByTestId('overlay-pointer-surface');
-    await fireEvent(overlay, pointerEvent('pointerdown', 10, 10));
-    await fireEvent(overlay, pointerEvent('pointermove', 20, 10));
-    await fireEvent(overlay, pointerEvent('pointermove', 30, 10));
-    expect(gateway.startDragging).toHaveBeenCalledOnce();
+    vi.mocked(gateway.getProviderStates)
+      .mockRejectedValueOnce(new Error('state not managed yet'))
+      .mockRejectedValueOnce(new Error('state not managed yet'));
+    renderApp(gateway);
+
+    await vi.advanceTimersByTimeAsync(700);
+    expect(await capsule()).toBeTruthy();
+    expect(screen.queryByText('CacheBite could not start')).toBeNull();
+    expect(gateway.getProviderStates).toHaveBeenCalledTimes(3);
+    vi.useRealTimers();
   });
 
-  it('requests the native pet menu on right-click without opening a drag gesture', async () => {
+  it('renders a retry action when startup keeps failing and recovers on retry', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const { gateway } = fixture();
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    const overlay = await screen.findByTestId('overlay-pointer-surface');
-    // The secondary button must not open a drag latch: the native menu
-    // consumes the matching pointerup, so a latch opened here would outlive
-    // the popup.
-    await fireEvent(overlay, pointerEvent('pointerdown', 10, 10, 2, 2));
-    await fireEvent(overlay, pointerEvent('pointermove', 40, 10, 2, 2));
-    expect(gateway.startDragging).not.toHaveBeenCalled();
-    await fireEvent(
-      overlay,
-      new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+    const states = vi.mocked(gateway.getProviderStates);
+    const working = states.getMockImplementation();
+    states.mockRejectedValue(new Error('native startup failed'));
+    renderApp(gateway);
+
+    await vi.advanceTimersByTimeAsync(10 * 300 + 100);
+    expect(await screen.findByText('CacheBite could not start')).toBeTruthy();
+    expect(states).toHaveBeenCalledTimes(11);
+    vi.useRealTimers();
+    if (working) states.mockImplementation(working);
+    await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await capsule()).toBeTruthy();
+  });
+
+  it('becomes ready even when a listener never resolves', async () => {
+    const { gateway } = fixture();
+    vi.mocked(gateway.listenProviderStates).mockImplementation(
+      () => new Promise(() => undefined),
     );
-    expect(gateway.showPetMenu).toHaveBeenCalledOnce();
+    renderApp(gateway);
+    expect(await capsule()).toBeTruthy();
+    expect(screen.queryByText('CacheBite is starting')).toBeNull();
   });
 
-  // Drives a gesture past the drag threshold and leaves it there: from this
-  // point the OS drag loop owns the mouse and no pointerup reaches the
-  // surface. Each caller then exercises a different release signal.
-  const dragUntilLatched = async () => {
+  it('cleans the provider listener when position registration fails', async () => {
     const { gateway } = fixture();
-    vi.mocked(gateway.getPetPackage).mockResolvedValue(distinctPetPackage);
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    const overlay = await screen.findByTestId('overlay-pointer-surface');
-    expect(
-      (screen.getByAltText('Fixture Pet') as HTMLImageElement).src,
-    ).toContain('idle_critical.svg');
-    await fireEvent(overlay, pointerEvent('pointerdown', 10, 10));
-    await fireEvent(overlay, pointerEvent('pointermove', 40, 10));
-    expect(gateway.startDragging).toHaveBeenCalledOnce();
+    const providerCleanup = vi.fn(() => {
+      throw new Error('cleanup failed');
+    });
+    vi.mocked(gateway.listenProviderStates).mockResolvedValue(providerCleanup);
+    vi.mocked(gateway.listenPositionMoved).mockRejectedValue(
+      new Error('position listener failed'),
+    );
+    renderApp(gateway);
+    expect(await capsule()).toBeTruthy();
+    await waitFor(() => expect(providerCleanup).toHaveBeenCalledOnce());
+  });
+
+  it('cleans a listener that resolves after unmount', async () => {
+    const { gateway } = fixture();
+    let resolveListener!: (cleanup: () => void) => void;
+    vi.mocked(gateway.listenProviderStates).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveListener = resolve;
+        }),
+    );
+    const view = renderApp(gateway);
     await waitFor(() =>
-      expect(
-        (screen.getByAltText('Fixture Pet') as HTMLImageElement).src,
-      ).toContain('dragging.svg'),
+      expect(gateway.listenProviderStates).toHaveBeenCalled(),
     );
-    return { gateway, overlay };
-  };
+    view.unmount();
+    const lateCleanup = vi.fn();
 
-  const expectLatchReleased = () =>
-    waitFor(() =>
-      expect(
-        (screen.getByAltText('Fixture Pet') as HTMLImageElement).src,
-      ).toContain('idle_critical.svg'),
-    );
+    resolveListener(lateCleanup);
 
-  it('restores the usage animation when the native drag swallows pointerup', async () => {
-    await dragUntilLatched();
-    // The first button-free move after the drop must release the latch on its
-    // own.
-    await fireEvent(window, pointerEvent('pointermove', 60, 10, 0));
-    await expectLatchReleased();
+    await waitFor(() => expect(lateCleanup).toHaveBeenCalledOnce());
   });
 
-  it('releases the drag latch when the overlay loses focus after the drop', async () => {
-    await dragUntilLatched();
-    // Dropping the pet and clicking another window: no pointer event comes
-    // back to the overlay at all, so `blur` is the only proof the gesture
-    // ended.
-    await fireEvent(window, new Event('blur'));
-    await expectLatchReleased();
-  });
-
-  it('starts the next gesture from a clean latch when every release signal was swallowed', async () => {
-    const { overlay } = await dragUntilLatched();
-    // Last-resort recovery: with no window-level signal arriving at all, the
-    // next pointerdown still has to clear the latch before opening a gesture.
-    await fireEvent(overlay, pointerEvent('pointerdown', 10, 10));
-    await expectLatchReleased();
-  });
-
-  it('heals a stuck drag latch on a secondary-button press without opening a gesture', async () => {
-    const { gateway, overlay } = await dragUntilLatched();
-    // A right-click straight after a swallowed drop is the menu gesture: it
-    // must still run the latch recovery, but never open a new drag.
-    await fireEvent(overlay, pointerEvent('pointerdown', 10, 10, 2, 2));
-    await expectLatchReleased();
-    await fireEvent(overlay, pointerEvent('pointermove', 40, 10, 2, 2));
-    expect(gateway.startDragging).toHaveBeenCalledOnce();
-  });
-
-  it('keeps the usage animation during a drag when the package has no dragging asset', async () => {
+  it('runs every cleanup on unmount even when one throws', async () => {
     const { gateway } = fixture();
-    vi.mocked(gateway.getPetPackage).mockResolvedValue({
-      manifest: {
-        id: 'fixture-pet',
-        displayName: 'Fixture Pet',
-        defaultSize: { width: 160, height: 160 },
-        animations: {
-          idle: { type: 'image', source: 'idle.svg' },
-          idle_critical: { type: 'image', source: 'idle_critical.svg' },
-        },
-        states: { idle: 'idle', idle_critical: 'idle_critical' },
-      },
-      assetBaseUrl: 'asset://localhost/pets/fixture-pet/',
+    const providerCleanup = vi.fn(() => {
+      throw new Error('provider cleanup failed');
     });
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    const overlay = await screen.findByTestId('overlay-pointer-surface');
-    await fireEvent(overlay, pointerEvent('pointerdown', 10, 10));
-    await fireEvent(overlay, pointerEvent('pointermove', 40, 10));
-    // Without this the test passes even if both handlers do nothing: the
-    // initial src is already the asserted one, so the drag has to be proven.
-    expect(gateway.startDragging).toHaveBeenCalledOnce();
+    const positionCleanup = vi.fn();
+    vi.mocked(gateway.listenProviderStates).mockResolvedValue(providerCleanup);
+    vi.mocked(gateway.listenPositionMoved).mockResolvedValue(positionCleanup);
+    const view = renderApp(gateway);
+    await capsule();
+    await waitFor(() => expect(gateway.listenPositionMoved).toHaveBeenCalled());
+
+    view.unmount();
+
+    expect(providerCleanup).toHaveBeenCalledOnce();
+    expect(positionCleanup).toHaveBeenCalledOnce();
+  });
+});
+
+describe('popover window', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    window.history.replaceState({}, '', '/');
+    document.documentElement.removeAttribute('data-theme');
+  });
+
+  it('shows every selected provider, the host tiles and the disks', async () => {
+    asPanel();
+    const { gateway } = fixture({ selectedProviders: ['claude', 'codex'] });
+    renderApp(gateway);
+
+    expect(await screen.findByText('Claude weekly is low')).toBeTruthy();
+    expect(screen.getByLabelText('Claude usage')).toBeTruthy();
+    expect(screen.getByLabelText('Codex usage')).toBeTruthy();
+    expect(screen.getByText('Updated 1 min ago')).toBeTruthy();
+    expect(await screen.findByText('480 / 512 GB')).toBeTruthy();
+    expect(screen.getByText('77%')).toBeTruthy();
+  });
+
+  it('explains sign-in and no quota, and hides an uninstalled provider', async () => {
+    asPanel();
+    const { gateway } = fixture({
+      selectedProviders: ['claude', 'codex', 'antigravity'],
+    });
+    vi.mocked(gateway.getProviderStates).mockResolvedValue({
+      claude: active('claude'),
+      codex: noSnapshot('codex', 'not_signed_in'),
+      antigravity: noSnapshot('antigravity', 'no_quota'),
+    });
+    renderApp(gateway);
+
+    expect(await screen.findByText('Sign in to the Codex CLI')).toBeTruthy();
+    expect(screen.getByText('codex login')).toBeTruthy();
     expect(
-      (screen.getByAltText('Fixture Pet') as HTMLImageElement).src,
-    ).toContain('idle_critical.svg');
+      screen.getByText(
+        'No subscription quota on this sign-in. Use a Google account to see limits.',
+      ),
+    ).toBeTruthy();
+    cleanup();
+
+    const missing = fixture({ selectedProviders: ['claude', 'antigravity'] });
+    renderApp(missing.gateway);
+    await screen.findByLabelText('Claude usage');
+    expect(screen.queryByLabelText('Antigravity usage')).toBeNull();
   });
 
-  it('persists settings through the typed gateway from the settings view', async () => {
-    window.history.replaceState({}, '', '/?window=panel');
+  it('ages fresh numbers into stale without a new provider event', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    asPanel();
+    const { gateway } = fixture({ selectedProviders: ['codex'] });
+    vi.mocked(gateway.getProviderStates).mockResolvedValue({
+      claude: active('claude'),
+      codex: active(
+        'codex',
+        1,
+        41,
+        58,
+        new Date(Date.now() - 19 * MIN).toISOString(),
+      ),
+      antigravity: noSnapshot('antigravity', 'not_installed'),
+    });
+    renderApp(gateway);
+    await screen.findByLabelText('Codex usage');
+    expect(screen.queryByText(/Stale ·/)).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(2 * MIN);
+
+    expect(await screen.findByText('Stale · 21 min')).toBeTruthy();
+  });
+
+  it('drops the numbers when the backend reports the snapshot expired', async () => {
+    asPanel();
+    const { gateway, emit } = fixture();
+    renderApp(gateway);
+    expect(await screen.findByText('19%')).toBeTruthy();
+    await waitFor(() =>
+      expect(gateway.listenProviderStates).toHaveBeenCalled(),
+    );
+
+    emit({ ...active('claude', 2), expired: true, failure_class: 'network' });
+
+    await waitFor(() => expect(screen.queryByText('19%')).toBeNull());
+    expect(screen.getByLabelText('Claude usage')).toBeTruthy();
+  });
+
+  it('refreshes every selected provider from Refresh now', async () => {
+    asPanel();
+    const { gateway } = fixture({ selectedProviders: ['claude', 'codex'] });
+    renderApp(gateway);
+    await fireEvent.click(
+      await screen.findByRole('button', { name: /Refresh now/ }),
+    );
+    expect(gateway.refreshProvider).toHaveBeenCalledWith('claude');
+    expect(gateway.refreshProvider).toHaveBeenCalledWith('codex');
+  });
+
+  it('hides through ✕ without quitting', async () => {
+    asPanel();
     const { gateway } = fixture();
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    expect(await screen.findAllByText('Pro')).toHaveLength(2);
-    await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
-    await fireEvent.click(screen.getByLabelText('Native notifications'));
-    await waitFor(() => expect(gateway.updateSettings).toHaveBeenCalled());
-    expect(gateway.getPetPackage).not.toHaveBeenCalled();
+    renderApp(gateway);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
+    expect(gateway.hidePanel).toHaveBeenCalledOnce();
+    expect(gateway.quit).not.toHaveBeenCalled();
   });
 
-  it('opens the settings view from the panel and returns to usage', async () => {
-    window.history.replaceState({}, '', '/?window=panel');
-    const { gateway } = fixture();
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    await screen.findAllByText('Pro');
-    await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
-    expect(screen.getByLabelText('Native notifications')).toBeTruthy();
-    await fireEvent.click(screen.getByRole('button', { name: '← Back' }));
-    expect(await screen.findAllByText('Pro')).toHaveLength(2);
-    expect(screen.queryByLabelText('Native notifications')).toBeNull();
-  });
-
-  it('resizes to rendered content, dedupes success, and retries failure', async () => {
-    window.history.replaceState({}, '', '/?window=panel');
-    let notifyResize = () => {};
-    const disconnect = vi.fn();
+  it('resizes to rendered content, dedupes success and retries failure', async () => {
+    asPanel();
+    let notify = () => {};
     vi.stubGlobal(
       'ResizeObserver',
       class {
         constructor(callback: ResizeObserverCallback) {
-          notifyResize = () => callback([], this);
+          notify = () => callback([], this as unknown as ResizeObserver);
         }
-
         observe() {}
         unobserve() {}
-        disconnect() {
-          disconnect();
-        }
+        disconnect() {}
       },
     );
     const { gateway } = fixture();
     const resizePanel = vi.mocked(gateway.resizePanel);
-    let measuredHeight = 383.2;
-
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    await screen.findByLabelText('Usage panel');
-    const shell = screen.getByLabelText('CacheBite');
-    vi.spyOn(shell, 'getBoundingClientRect').mockReturnValue({
-      bottom: 384,
-      get height() {
-        return measuredHeight;
-      },
+    let measured = 383.2;
+    renderApp(gateway);
+    await screen.findByLabelText('Claude usage');
+    vi.spyOn(
+      document.querySelector('.content') as HTMLElement,
+      'getBoundingClientRect',
+    ).mockReturnValue({
       left: 0,
-      right: 312,
       top: 0,
-      width: 312,
+      right: 340,
+      bottom: 384,
+      width: 340,
+      get height() {
+        return measured;
+      },
       x: 0,
       y: 0,
       toJSON: () => ({}),
     });
 
-    notifyResize();
-
+    notify();
     await waitFor(() => expect(resizePanel).toHaveBeenCalledWith(384));
-    notifyResize();
+    notify();
     expect(resizePanel).toHaveBeenCalledOnce();
 
-    resizePanel.mockRejectedValueOnce(new Error('transient resize failure'));
-    measuredHeight = 384.2;
-    notifyResize();
+    resizePanel.mockRejectedValueOnce(new Error('transient'));
+    measured = 384.2;
+    notify();
     await waitFor(() => expect(resizePanel).toHaveBeenCalledTimes(2));
     await Promise.resolve();
-    notifyResize();
+    notify();
     await waitFor(() => expect(resizePanel).toHaveBeenCalledTimes(3));
     expect(resizePanel).toHaveBeenLastCalledWith(385);
-    expect(disconnect).not.toHaveBeenCalled();
+  });
+});
+
+describe('settings', () => {
+  afterEach(() => {
+    cleanup();
+    window.history.replaceState({}, '', '/');
+    document.documentElement.removeAttribute('data-theme');
   });
 
-  it('changes primary only when the named primary control is clicked', async () => {
-    window.history.replaceState({}, '', '/?window=panel');
+  it('opens from the gear and returns with Back', async () => {
+    asPanel();
     const { gateway } = fixture();
-    render(App, { props: { gateway, notificationAdapter: notifications } });
+    renderApp(gateway);
+    await openSettings();
+    expect(screen.getByText('Desktop style')).toBeTruthy();
+    expect(screen.getByText('Ctrl Shift H')).toBeTruthy();
+    expect(screen.getByText('Version 2.0.0')).toBeTruthy();
+    expect(screen.getByText('Up to date')).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: '‹ Back' }));
+    expect(await screen.findByLabelText('Claude usage')).toBeTruthy();
+  });
 
-    // Both columns render at once, so nothing is selected on the way in — the
-    // control already names the provider it will promote.
-    const setPrimary = (await screen.findByRole('button', {
-      name: 'Set Codex as primary',
-    })) as HTMLButtonElement;
-    expect(gateway.updateSettings).not.toHaveBeenCalled();
-    expect(screen.getByLabelText('Claude usage (primary)')).toBeTruthy();
-    expect(setPrimary.disabled).toBe(false);
+  it('saves the desktop style, reading and appearance', async () => {
+    asPanel();
+    const { gateway } = fixture();
+    renderApp(gateway);
+    await openSettings();
 
-    await fireEvent.click(setPrimary);
+    await fireEvent.click(screen.getByRole('button', { name: /Full/ }));
     await waitFor(() =>
-      expect(gateway.updateSettings).toHaveBeenCalledWith(
-        // The pet is the user's choice — switching the primary provider
-        // changes the data source, never the pet on screen.
-        expect.objectContaining({
-          primaryProvider: 'codex',
-          selectedPetId: 'tabby',
-        }),
+      expect(gateway.updateSettings).toHaveBeenLastCalledWith(
+        expect.objectContaining({ desktopStyle: 'full' }),
       ),
     );
-    // The star moves and the candidate flips to the other side rather than
-    // disappearing: with both columns visible there is always one to offer.
-    expect(screen.getByLabelText('Codex usage (primary)')).toBeTruthy();
+    await fireEvent.click(screen.getByRole('radio', { name: 'Used' }));
+    await waitFor(() =>
+      expect(gateway.updateSettings).toHaveBeenLastCalledWith(
+        expect.objectContaining({ displayAs: 'used' }),
+      ),
+    );
+    await fireEvent.click(screen.getByRole('radio', { name: 'Dark' }));
+    await waitFor(() =>
+      expect(document.documentElement.getAttribute('data-theme')).toBe('dark'),
+    );
+  });
+
+  it('adds, removes and reorders providers but never turns off the last', async () => {
+    asPanel();
+    const { gateway } = fixture({ selectedProviders: ['claude'] });
+    renderApp(gateway);
+    await openSettings();
+    const claude = screen.getByRole('switch', { name: 'Show Claude' });
+    expect(claude.getAttribute('aria-disabled')).toBe('true');
+    await fireEvent.click(claude);
+    expect(gateway.updateSettings).not.toHaveBeenCalled();
+    // Antigravity is not installed in this fixture.
     expect(
-      screen.getByRole('button', { name: 'Set Claude as primary' }),
+      screen
+        .getByRole('switch', { name: 'Show Antigravity' })
+        .getAttribute('aria-disabled'),
+    ).toBe('true');
+    expect(screen.getByText('Not installed')).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('switch', { name: 'Show Codex' }));
+    await waitFor(() =>
+      expect(gateway.updateSettings).toHaveBeenLastCalledWith(
+        expect.objectContaining({ selectedProviders: ['claude', 'codex'] }),
+      ),
+    );
+
+    await fireEvent.keyDown(
+      screen.getByRole('button', { name: /Reorder Codex/ }),
+      { key: 'ArrowUp', altKey: true },
+    );
+    await waitFor(() =>
+      expect(gateway.updateSettings).toHaveBeenLastCalledWith(
+        expect.objectContaining({ selectedProviders: ['codex', 'claude'] }),
+      ),
+    );
+  });
+
+  it('saves the chosen Antigravity group and leaves the re-read to the native side', async () => {
+    asPanel();
+    const { gateway } = fixture({
+      selectedProviders: ['claude', 'antigravity'],
+      antigravityGroup: 'Gemini Models',
+    });
+    vi.mocked(gateway.getProviderStates).mockResolvedValue({
+      claude: active('claude'),
+      codex: active('codex'),
+      antigravity: active('antigravity', 1, 5, 28),
+    });
+    renderApp(gateway);
+    await openSettings();
+    expect(screen.getByText('Signed in with Google')).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('button', { name: /Model group/ }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Other' }));
+
+    await waitFor(() =>
+      expect(gateway.updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ antigravityGroup: 'Other' }),
+      ),
+    );
+    // `update_settings` re-reads Antigravity itself (`antigravity_schedule`);
+    // a renderer refresh on top would collect twice per change.
+    expect(gateway.refreshProvider).not.toHaveBeenCalled();
+  });
+
+  it('applies rapid settings changes in request order', async () => {
+    asPanel();
+    const { gateway } = fixture();
+    let activeWrites = 0;
+    let peakWrites = 0;
+    vi.mocked(gateway.updateSettings)
+      .mockImplementationOnce(async (next) => {
+        activeWrites += 1;
+        peakWrites = Math.max(peakWrites, activeWrites);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        activeWrites -= 1;
+        return next;
+      })
+      .mockImplementationOnce(async (next) => next);
+    renderApp(gateway);
+    await openSettings();
+
+    await fireEvent.click(
+      screen.getByRole('switch', { name: 'Speech bubbles' }),
+    );
+    await fireEvent.click(
+      screen.getByRole('switch', { name: 'Include other providers' }),
+    );
+
+    await waitFor(() =>
+      expect(gateway.updateSettings).toHaveBeenCalledTimes(2),
+    );
+    expect(peakWrites).toBe(1);
+    expect(gateway.updateSettings).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        bubblesEnabled: false,
+        secondaryNotificationsEnabled: true,
+      }),
+    );
+  });
+
+  it('rolls back a rejected write and saves later intent', async () => {
+    asPanel();
+    const { gateway } = fixture();
+    vi.mocked(gateway.updateSettings)
+      .mockRejectedValueOnce(new Error('/private/settings.json secret'))
+      .mockImplementationOnce(async (next) => next);
+    renderApp(gateway);
+    await openSettings();
+    const wander = screen.getByRole('switch', { name: 'Let Bite wander' });
+
+    await fireEvent.click(wander);
+    expect(await screen.findByText('Settings could not be saved')).toBeTruthy();
+    expect(screen.queryByText(/secret/)).toBeNull();
+    await waitFor(() =>
+      expect(wander.getAttribute('aria-checked')).toBe('true'),
+    );
+
+    await fireEvent.click(
+      screen.getByRole('switch', { name: 'Include other providers' }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText('Settings could not be saved')).toBeNull(),
+    );
+  });
+
+  it('keeps notification opt-in only with permission', async () => {
+    asPanel();
+    const granted = fixture({ notificationsEnabled: true });
+    renderApp(granted.gateway);
+    await openSettings();
+    expect(
+      screen
+        .getByRole('switch', { name: 'Notifications' })
+        .getAttribute('aria-checked'),
+    ).toBe('true');
+    expect(granted.gateway.updateSettings).not.toHaveBeenCalled();
+    cleanup();
+
+    const denied = {
+      ...notifications,
+      permission: vi.fn(async () => 'denied' as const),
+    };
+    const startup = fixture({ notificationsEnabled: true });
+    renderApp(startup.gateway, denied);
+    expect(
+      await screen.findByText('Notification permission denied'),
     ).toBeTruthy();
-  });
-
-  it('changes the pet from settings without touching the primary provider', async () => {
-    window.history.replaceState({}, '', '/?window=panel');
-    const { gateway } = fixture();
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-
-    await fireEvent.click(
-      await screen.findByRole('button', { name: 'Settings' }),
+    expect(startup.gateway.updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ notificationsEnabled: false }),
     );
-    const picker = await screen.findByLabelText('Pet');
+    cleanup();
+
+    const live = fixture();
+    renderApp(live.gateway, denied);
+    await openSettings();
+    await fireEvent.click(
+      screen.getByRole('switch', { name: 'Notifications' }),
+    );
     expect(
-      [...(picker as HTMLSelectElement).options].map((option) => option.value),
-    ).toEqual(['corgi', 'tabby']);
-
-    await fireEvent.change(picker, { target: { value: 'corgi' } });
-
+      await screen.findByText('Notification permission denied'),
+    ).toBeTruthy();
     await waitFor(() =>
-      expect(gateway.updateSettings).toHaveBeenCalledWith(
-        expect.objectContaining({
-          selectedPetId: 'corgi',
-          primaryProvider: 'claude',
-        }),
-      ),
+      expect(
+        screen
+          .getByRole('switch', { name: 'Notifications' })
+          .getAttribute('aria-checked'),
+      ).toBe('false'),
     );
   });
 
-  it('keeps the settings pet picker usable when enumeration fails', async () => {
-    window.history.replaceState({}, '', '/?window=panel');
-    const { gateway } = fixture();
-    vi.mocked(gateway.listPetPackages).mockRejectedValue(
-      new Error('pets unavailable'),
-    );
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-
-    await fireEvent.click(
-      await screen.findByRole('button', { name: 'Settings' }),
-    );
-
-    // Falls back to the active pet rather than rendering an empty <select>.
-    const picker = (await screen.findByLabelText('Pet')) as HTMLSelectElement;
-    expect([...picker.options].map((option) => option.value)).toEqual([
-      'tabby',
-    ]);
-  });
-
-  it('restores the previous primary when saving a primary change fails', async () => {
-    window.history.replaceState({}, '', '/?window=panel');
-    const { gateway } = fixture();
-    vi.mocked(gateway.updateSettings).mockRejectedValueOnce(
-      new Error('settings unavailable'),
-    );
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-
-    await fireEvent.click(
-      await screen.findByRole('button', { name: 'Set Codex as primary' }),
-    );
-
-    await screen.findByText('Settings could not be saved');
-    expect(screen.getByLabelText('Claude usage (primary)')).toBeTruthy();
-    expect(
-      (
-        screen.getByRole('button', {
-          name: 'Set Codex as primary',
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(false);
-  });
-
-  it('reports a claimed hide/show shortcut without touching saved settings', async () => {
-    window.history.replaceState({}, '', '/?window=panel');
-    const { gateway } = fixture();
-    vi.mocked(gateway.getPlatformCapabilities).mockResolvedValue({
-      os: 'linux',
-      always_on_top: { status: 'available' },
-      fullscreen_detection: { status: 'available' },
-      autostart: { status: 'available' },
-      hide_show_hotkey: {
-        status: 'unavailable',
-        reason: 'another application already owns this shortcut',
-      },
-    });
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-
-    await fireEvent.click(
-      await screen.findByRole('button', { name: 'Settings' }),
-    );
-
-    await screen.findByText(
-      'Another app is using this shortcut. Close it and restart CacheBite.',
-    );
-    // A conflict is a platform diagnostic, never a settings write.
-    expect(gateway.updateSettings).not.toHaveBeenCalled();
-  });
-
-  it('reconciles persisted notification opt-in with granted permission', async () => {
-    window.history.replaceState({}, '', '/?window=panel');
-    const { gateway } = fixture();
-    vi.mocked(gateway.getSettings).mockResolvedValue({
-      ...(await gateway.getSettings()),
-      notificationsEnabled: true,
-    });
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    await screen.findAllByText('Pro');
-    await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
-    expect(
-      (
-        (await screen.findByLabelText(
-          'Native notifications',
-        )) as HTMLInputElement
-      ).checked,
-    ).toBe(true);
-    expect(gateway.updateSettings).not.toHaveBeenCalled();
-  });
-
-  it('serializes live notification transitions without losing dedupe state', async () => {
-    window.history.replaceState({}, '', '/?window=panel');
-    const { gateway, emit } = fixture();
-    vi.mocked(gateway.getSettings).mockResolvedValue({
-      ...(await gateway.getSettings()),
-      notificationsEnabled: true,
+  it('serializes notification sends without losing dedupe state', async () => {
+    asPanel();
+    const { gateway, emit } = fixture({ notificationsEnabled: true });
+    vi.mocked(gateway.getProviderStates).mockResolvedValue({
+      claude: active('claude', 1, 20, 30),
+      codex: active('codex'),
+      antigravity: noSnapshot('antigravity', 'not_installed'),
     });
     let activeSends = 0;
     let peakSends = 0;
@@ -773,585 +1170,98 @@ describe('application composition root', () => {
         activeSends -= 1;
       }),
     };
-    render(App, { props: { gateway, notificationAdapter: serialized } });
-    await screen.findAllByText('Pro');
+    renderApp(gateway, serialized);
+    await screen.findByLabelText('Claude usage');
     await waitFor(() =>
-      expect(gateway.listenProviderStates).toHaveBeenCalledOnce(),
+      expect(gateway.listenProviderStates).toHaveBeenCalled(),
     );
-    emit(active('claude', 2, 20));
-    emit(active('claude', 3, 91));
-    emit(active('claude', 4, 100));
+
+    emit(active('claude', 2, 91, 30));
+    emit(active('claude', 3, 100, 30));
+
     await waitFor(() => expect(serialized.send).toHaveBeenCalledTimes(2));
     expect(peakSends).toBe(1);
   });
 
-  it('shows permission denial diagnostic and rolls preference back', async () => {
-    window.history.replaceState({}, '', '/?window=panel');
-    const { gateway } = fixture();
-    const denied = {
-      ...notifications,
-      permission: vi.fn(async () => 'denied' as const),
-    };
-    render(App, { props: { gateway, notificationAdapter: denied } });
-    await screen.findAllByText('Pro');
-    await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
-    await fireEvent.click(screen.getByLabelText('Native notifications'));
-    expect(
-      await screen.findByText('Notification permission denied'),
-    ).toBeTruthy();
-    await waitFor(() =>
-      expect(
-        (screen.getByLabelText('Native notifications') as HTMLInputElement)
-          .checked,
-      ).toBe(false),
-    );
-  });
-
-  it('pins the appearance theme and persists it', async () => {
-    window.history.replaceState({}, '', '/?window=panel');
-    const { gateway } = fixture();
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    await screen.findAllByText('Pro');
-    await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
-    await fireEvent.change(await screen.findByLabelText('Appearance'), {
-      target: { value: 'dark' },
-    });
-    await waitFor(() =>
-      expect(document.documentElement.getAttribute('data-theme')).toBe('dark'),
-    );
-    expect(localStorage.getItem('cachebite:theme')).toBe('dark');
-    document.documentElement.removeAttribute('data-theme');
-    localStorage.removeItem('cachebite:theme');
-  });
-
-  it('applies rapid settings responses in request order', async () => {
-    window.history.replaceState({}, '', '/?window=panel');
-    const { gateway } = fixture();
-    let activeWrites = 0;
-    let peakWrites = 0;
-    vi.mocked(gateway.updateSettings)
-      .mockImplementationOnce(async (settings) => {
-        activeWrites += 1;
-        peakWrites = Math.max(peakWrites, activeWrites);
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        activeWrites -= 1;
-        return settings;
-      })
-      .mockImplementationOnce(async (settings) => {
-        activeWrites += 1;
-        peakWrites = Math.max(peakWrites, activeWrites);
-        activeWrites -= 1;
-        return settings;
-      });
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    await screen.findAllByText('Pro');
-    await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
-    const bubbles = (await screen.findByLabelText(
-      'Speech bubbles',
-    )) as HTMLInputElement;
-    const secondary = screen.getByLabelText(
-      'Secondary provider notifications',
-    ) as HTMLInputElement;
-
-    await fireEvent.click(bubbles);
-    await fireEvent.click(secondary);
-    await waitFor(() =>
-      expect(gateway.updateSettings).toHaveBeenCalledTimes(2),
-    );
-    await waitFor(() => expect(secondary.checked).toBe(true));
-    expect(peakWrites).toBe(1);
-    expect(gateway.updateSettings).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({ bubblesEnabled: false }),
-    );
-    expect(gateway.updateSettings).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({
-        bubblesEnabled: false,
-        secondaryNotificationsEnabled: true,
-      }),
-    );
-  });
-
-  it('rolls back a rejected settings write and saves later queued intent', async () => {
-    window.history.replaceState({}, '', '/?window=panel');
-    const { gateway } = fixture();
-    vi.mocked(gateway.updateSettings)
-      .mockRejectedValueOnce(new Error('/private/settings.json secret payload'))
-      .mockImplementationOnce(async (settings) => settings);
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    await screen.findAllByText('Pro');
-    await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
-    const nativeNotifications = (await screen.findByLabelText(
-      'Native notifications',
-    )) as HTMLInputElement;
-
-    await fireEvent.click(nativeNotifications);
-    expect(await screen.findByText('Settings could not be saved')).toBeTruthy();
-    await waitFor(() => expect(nativeNotifications.checked).toBe(false));
-
-    const secondary = screen.getByLabelText(
-      'Secondary provider notifications',
-    ) as HTMLInputElement;
-    await fireEvent.click(secondary);
-
-    await waitFor(() =>
-      expect(gateway.updateSettings).toHaveBeenCalledTimes(2),
-    );
-    await waitFor(() =>
-      expect(screen.queryByText('Settings could not be saved')).toBeNull(),
-    );
-    expect(gateway.updateSettings).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({
-        notificationsEnabled: false,
-        secondaryNotificationsEnabled: true,
-      }),
-    );
-  });
-
-  it('rolls back persisted notification opt-in denied at startup', async () => {
-    window.history.replaceState({}, '', '/?window=panel');
-    const { gateway } = fixture();
-    vi.mocked(gateway.getSettings).mockResolvedValue({
-      ...(await gateway.getSettings()),
+  it('keeps other-provider notifications to the selected providers', async () => {
+    asPanel();
+    const { gateway, emit } = fixture({
       notificationsEnabled: true,
+      secondaryNotificationsEnabled: true,
+      selectedProviders: ['claude', 'antigravity'],
     });
-    const denied = {
-      ...notifications,
-      permission: vi.fn(async () => 'denied' as const),
-    };
-    render(App, { props: { gateway, notificationAdapter: denied } });
-    expect(
-      await screen.findByText('Notification permission denied'),
-    ).toBeTruthy();
-    expect(gateway.updateSettings).toHaveBeenCalledWith(
-      expect.objectContaining({ notificationsEnabled: false }),
-    );
-  });
-
-  it('retires the speech bubble once its expiry deadline passes', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      const { gateway, emit } = fixture();
-      render(App, { props: { gateway, notificationAdapter: notifications } });
-      await screen.findByLabelText('CacheBite pet status');
-
-      // 91% -> 100% crosses critical into exhausted, which is what fires a
-      // bubble; the first snapshot cannot, since it has no prior severity.
-      emit(active('claude', 2, 100));
-      const bubble = await screen.findByRole('button', {
-        name: '5-hour usage is exhausted',
-      });
-      expect(bubble).toBeTruthy();
-
-      await vi.advanceTimersByTimeAsync(7_999);
-      expect(
-        screen.queryByRole('button', { name: '5-hour usage is exhausted' }),
-      ).toBeTruthy();
-
-      await vi.advanceTimersByTimeAsync(1);
-      await waitFor(() =>
-        expect(
-          screen.queryByRole('button', { name: '5-hour usage is exhausted' }),
-        ).toBeNull(),
-      );
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('anchors the exhausted toast below the usage ring inside the overlay stack', async () => {
-    const { gateway, emit } = fixture();
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    await screen.findByLabelText('CacheBite pet status');
-    emit(active('claude', 2, 100));
-
-    const toast = await screen.findByTestId('overlay-toast');
-    const stack = toast.closest('.overlay-stack');
-    expect(stack).not.toBeNull();
-    expect(stack?.getAttribute('data-toast-visible')).toBe('true');
-    expect(stack?.querySelector('[data-testid="usage-ring"]')).not.toBeNull();
-  });
-
-  it('dismisses a clicked speech bubble without opening the panel', async () => {
-    const { gateway, emit } = fixture();
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    await screen.findByLabelText('CacheBite pet status');
-    emit(active('claude', 2, 100));
-    const bubble = await screen.findByRole('button', {
-      name: '5-hour usage is exhausted',
+    vi.mocked(gateway.getProviderStates).mockResolvedValue({
+      claude: active('claude', 1, 20, 30),
+      codex: active('codex', 1, 20, 30),
+      antigravity: active('antigravity', 1, 20, 30),
     });
-
-    await fireEvent.click(bubble);
-
-    expect(
-      screen.queryByRole('button', { name: '5-hour usage is exhausted' }),
-    ).toBeNull();
-    expect(gateway.togglePanel).not.toHaveBeenCalled();
-  });
-
-  it('ages a fresh snapshot into stale without any new provider event', async () => {
-    window.history.replaceState({}, '', '/?window=panel');
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      const { gateway } = fixture();
-      render(App, { props: { gateway, notificationAdapter: notifications } });
-      // One freshness line per column, and both providers are connected here.
-      expect(await screen.findAllByText(/Fresh/)).toHaveLength(2);
-
-      // 21 minutes clears FRESH_MAX_AGE_MS with no snapshot in between: the
-      // transition can only come from the clock ticker.
-      await vi.advanceTimersByTimeAsync(21 * 60_000);
-      await waitFor(() => expect(screen.getAllByText(/Stale/)).toHaveLength(2));
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('degrades to error guidance when the backend reports the snapshot expired', async () => {
-    window.history.replaceState({}, '', '/?window=panel');
-    const { gateway, emit } = fixture();
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    await screen.findAllByText('Pro');
-
-    emit({ ...active('claude', 3), snapshot: null, expired: true });
-
-    expect(
-      await screen.findByText('Could not fetch usage. Retrying shortly.'),
-    ).toBeTruthy();
-  });
-
-  it('keeps sign-in guidance when an expired snapshot arrives with the reason', async () => {
-    // `provider_state_from_record` fills `expired` and `unavailable_reason`
-    // independently, so a logged-out user with a stale cache gets both at once.
-    // Degrading on renderer state alone would print retry guidance instead.
-    window.history.replaceState({}, '', '/?window=panel');
-    const { gateway, emit } = fixture();
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    await screen.findAllByText('Pro');
-
-    emit({
-      ...active('claude', 3),
-      snapshot: null,
-      expired: true,
-      unavailable_reason: 'not_signed_in',
-    });
-
-    // A signed-out provider is not connected, so while the other one still is
-    // the panel drops its column — guidance included. That is the cost of the
-    // auto-collapse rule, pinned here rather than left to be discovered.
+    const adapter: NotificationAdapter = { ...notifications, send: vi.fn() };
+    renderApp(gateway, adapter);
+    await screen.findByLabelText('Claude usage');
     await waitFor(() =>
-      expect(screen.queryByLabelText('Claude usage (primary)')).toBeNull(),
+      expect(gateway.listenProviderStates).toHaveBeenCalled(),
     );
 
-    // With neither provider connected there is nothing to collapse against, so
-    // both columns come back and the degradation reason is legible again —
-    // sign-in guidance rather than the retry line an `error` would print.
-    emit({
-      ...active('codex', 3),
-      snapshot: null,
-      expired: true,
-      unavailable_reason: 'not_signed_in',
-    });
+    // Codex is deselected, yet its actor still collects.
+    emit(active('codex', 2, 95, 30));
+    emit(active('antigravity', 2, 95, 30));
 
-    expect(
-      await screen.findByText('Sign in to the Claude CLI: claude login'),
-    ).toBeTruthy();
-  });
-
-  it('hides the panel through the close control without quitting CacheBite', async () => {
-    window.history.replaceState({}, '', '/?window=panel');
-    const { gateway } = fixture();
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-
-    await fireEvent.click(
-      await screen.findByRole('button', { name: 'Close usage panel' }),
+    await waitFor(() => expect(adapter.send).toHaveBeenCalledTimes(1));
+    expect(adapter.send).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.stringContaining('Antigravity') }),
     );
-    expect(gateway.hidePanel).toHaveBeenCalledOnce();
-    expect(gateway.togglePanel).not.toHaveBeenCalled();
-    expect(gateway.quit).not.toHaveBeenCalled();
   });
 
-  it('exits CacheBite through the footer Quit button', async () => {
-    window.history.replaceState({}, '', '/?window=panel');
-    const { gateway } = fixture();
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-
-    await fireEvent.click(await screen.findByRole('button', { name: 'Quit' }));
-    expect(gateway.quit).toHaveBeenCalledOnce();
-    expect(gateway.hidePanel).not.toHaveBeenCalled();
-    expect(gateway.togglePanel).not.toHaveBeenCalled();
-  });
-
-  it('surfaces unavailable platform capabilities and disables autostart', async () => {
-    window.history.replaceState({}, '', '/?window=panel');
+  it('disables Open at login and explains why when autostart is unavailable', async () => {
+    asPanel();
     const { gateway } = fixture();
     vi.mocked(gateway.getPlatformCapabilities).mockResolvedValue({
-      os: 'linux',
+      os: 'macos',
       always_on_top: { status: 'available' },
-      fullscreen_detection: {
-        status: 'unavailable',
-        reason: 'fullscreen detection unavailable',
-      },
-      autostart: {
-        status: 'unavailable',
-        reason: 'autostart unavailable',
-      },
+      fullscreen_detection: { status: 'unavailable', reason: 'n/a' },
+      autostart: { status: 'unavailable', reason: 'Autostart is unavailable' },
       hide_show_hotkey: { status: 'available' },
     });
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    expect(
-      await screen.findByText('fullscreen detection unavailable'),
-    ).toBeTruthy();
-    expect(screen.getByText('autostart unavailable')).toBeTruthy();
-    await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
-    expect(
-      (screen.getByLabelText('Start at login') as HTMLInputElement).disabled,
-    ).toBe(true);
-  });
-
-  // Listener registration is a floating promise off startup, so emitting
-  // before it lands would deliver to the fixture's no-op default.
-  const renderPanelWithUpdates = async () => {
-    window.history.replaceState({}, '', '/?window=panel');
-    const harness = fixture();
-    render(App, {
-      props: { gateway: harness.gateway, notificationAdapter: notifications },
-    });
-    await screen.findByRole('button', { name: 'Refresh now' });
-    await waitFor(() =>
-      expect(harness.gateway.listenUpdateState).toHaveBeenCalled(),
-    );
-    return harness;
-  };
-
-  it('routes an available update through Settings instead of the main panel', async () => {
-    const { gateway, emitUpdate } = await renderPanelWithUpdates();
-
-    emitUpdate({
-      currentVersion: '0.1.0-test',
-      status: { status: 'available', version: '0.1.0-beta.5', notes: null },
-    });
-
-    expect(screen.queryByText('Update available')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Later' })).toBeNull();
-    await waitFor(() =>
-      expect(
-        screen.getByRole('button', { name: 'Settings, update available' }),
-      ).toBeTruthy(),
-    );
-    await fireEvent.click(
-      screen.getByRole('button', { name: 'Settings, update available' }),
-    );
-    expect(screen.getByText('Update available')).toBeTruthy();
-
-    await fireEvent.click(
-      screen.getByRole('button', { name: 'Install and restart' }),
-    );
-
-    expect(gateway.installUpdate).toHaveBeenCalledTimes(1);
-    expect(gateway.checkForUpdate).not.toHaveBeenCalled();
-  });
-
-  it('keeps update controls hidden in Settings after a failed check', async () => {
-    const { gateway, emitUpdate } = await renderPanelWithUpdates();
-
-    emitUpdate({
-      currentVersion: '0.1.0-test',
-      status: { status: 'failed', reason: 'offline' },
-    });
-
-    await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
-    expect(screen.queryByText('Update available')).toBeNull();
-    expect(
-      screen.queryByRole('button', { name: 'Install and restart' }),
-    ).toBeNull();
-    expect(
-      screen.queryByRole('button', { name: 'Check for updates' }),
-    ).toBeNull();
-
-    expect(gateway.checkForUpdate).not.toHaveBeenCalled();
-    expect(gateway.installUpdate).not.toHaveBeenCalled();
-  });
-
-  it('keeps update controls hidden while downloading and installing', async () => {
-    const { emitUpdate } = await renderPanelWithUpdates();
-
-    emitUpdate({
-      currentVersion: '0.1.0-test',
-      status: { status: 'downloading', received: 50, total: 100 },
-    });
-
-    await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
-    expect(screen.queryByText('Downloading…')).toBeNull();
-    expect(
-      screen.queryByRole('button', { name: 'Install and restart' }),
-    ).toBeNull();
-
-    emitUpdate({
-      currentVersion: '0.1.0-test',
-      status: { status: 'installing', version: '0.1.0-beta.5' },
-    });
-
-    await waitFor(() => expect(screen.queryByText('Installing…')).toBeNull());
-    expect(
-      screen.queryByRole('button', { name: 'Install and restart' }),
-    ).toBeNull();
-  });
-});
-
-// `PetOverlay.test.ts` injects a view model directly, so it proves the overlay
-// draws what it is handed but says nothing about whether the composition root
-// hands it the right thing. Without these, `overlayModel` could drop `satellite`
-// or `orbit` outright, or swap primary and secondary, and CI would stay green.
-describe('ring mode wiring', () => {
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
-    window.history.replaceState({}, '', '/');
-  });
-
-  const doubleRing = async (
-    gateway: AppGateway,
-    overrides: Partial<Awaited<ReturnType<AppGateway['getSettings']>>> = {},
-  ) => {
-    vi.mocked(gateway.getSettings).mockResolvedValue({
-      ...(await gateway.getSettings()),
-      ringMode: 'double',
-      ...overrides,
-    });
-  };
-
-  const bothProvidersLive = (
-    emit: (state: ProviderBackendStateWire) => void,
-  ) => {
-    emit(active('claude', 2));
-    emit(active('codex', 2));
-  };
-
-  it('gives the satellite the other provider and its own usage', async () => {
-    const { gateway, emit } = fixture();
-    await doubleRing(gateway);
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    await screen.findByLabelText('CacheBite pet status');
-
-    bothProvidersLive(emit);
-
-    const satellite = await screen.findByTestId('satellite-ring');
-    // Primary is claude, so the satellite must carry codex — and codex's own
-    // numbers (5-hour 20), not a second copy of the primary's (91). The mark
-    // rides the satellite's orbit; the ring itself carries the reading.
+    renderApp(gateway);
+    expect(await screen.findByText('Autostart is unavailable')).toBeTruthy();
+    await openSettings();
     expect(
       screen
-        .getByTestId('satellite-orbit-walker')
-        .querySelector('[data-testid="provider-logo-codex"]'),
-    ).not.toBeNull();
-    expect(
-      satellite
-        .querySelector('[data-testid="usage-ring"]')
-        ?.getAttribute('aria-label'),
-    ).toBe('Codex usage: 5-hour 20%, Weekly 40%');
-    expect(
-      satellite
-        .querySelector('[data-testid="satellite-readout"]')
-        ?.textContent?.trim(),
-    ).toBe('20');
+        .getByRole('switch', { name: 'Open at login' })
+        .getAttribute('aria-disabled'),
+    ).toBe('true');
+    expect(screen.getByText('Cmd Shift H')).toBeTruthy();
+    expect(screen.getByText(/Option \+ ↑ ↓/)).toBeTruthy();
   });
 
-  it('keeps the walker on the primary and follows a primary change', async () => {
-    const { gateway, emit } = fixture();
-    await doubleRing(gateway, { primaryProvider: 'codex' });
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    await screen.findByLabelText('CacheBite pet status');
+  it('installs an available update from the Version row and quits from the footer', async () => {
+    asPanel();
+    const { gateway, emitUpdate } = fixture();
+    renderApp(gateway);
+    await openSettings();
+    await waitFor(() => expect(gateway.listenUpdateState).toHaveBeenCalled());
 
-    bothProvidersLive(emit);
-
-    const walker = await screen.findByTestId('orbit-walker');
-    expect(walker.getAttribute('aria-label')).toBe('Primary provider: Codex');
-    expect(
-      walker.querySelector('[data-testid="provider-logo-codex"]'),
-    ).not.toBeNull();
-    // The satellite is derived, never stored, so flipping the primary flips it
-    // — and its mark with it.
-    expect(
-      screen
-        .getByTestId('satellite-orbit-walker')
-        .querySelector('[data-testid="provider-logo-claude"]'),
-    ).not.toBeNull();
-  });
-
-  it('draws no satellite in single mode but still walks the primary', async () => {
-    const { gateway, emit } = fixture();
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    await screen.findByLabelText('CacheBite pet status');
-
-    bothProvidersLive(emit);
-
-    expect(await screen.findByTestId('orbit-walker')).toBeTruthy();
-    expect(screen.queryByTestId('satellite-ring')).toBeNull();
-    // Without this the satellite's own mark could leak into single mode and
-    // nothing here would notice — the primary's walker would still be present.
-    expect(screen.queryByTestId('satellite-orbit-walker')).toBeNull();
-  });
-
-  it('does not let ring mode reach notification routing', async () => {
-    // The invariant that makes the setting display-only. Notifications only opt
-    // in from the panel window (`configureNotifications` is panel-gated), which
-    // is already half the separation: the ring lives on the overlay. This pins
-    // the other half — with `double` selected, routing still answers to the
-    // primary and `secondaryNotificationsEnabled` alone.
-    window.history.replaceState({}, '', '/?window=panel');
-    const adapter: NotificationAdapter = {
-      capability: vi.fn(async () => ({ status: 'available' as const })),
-      permission: vi.fn(async () => 'granted' as const),
-      requestPermission: vi.fn(async () => 'granted' as const),
-      send: vi.fn(async () => undefined),
-    };
-    const { gateway, emit } = fixture();
-    await doubleRing(gateway, {
-      notificationsEnabled: true,
-      secondaryNotificationsEnabled: false,
+    emitUpdate({
+      currentVersion: '2.0.0',
+      status: { status: 'available', version: '2.1.0', notes: null },
     });
-    render(App, { props: { gateway, notificationAdapter: adapter } });
-    await screen.findAllByText('Pro');
-
-    emit(active('codex', 2, 100));
-    await waitFor(() => expect(gateway.getSettings).toHaveBeenCalled());
-    expect(adapter.send).not.toHaveBeenCalled();
-
-    // The same event on the primary does notify, so the silence above is the
-    // secondary gate and not a dead notification path.
-    emit(active('claude', 3, 100));
-    await waitFor(() =>
-      expect(adapter.send).toHaveBeenCalledWith(
-        expect.objectContaining({ body: expect.stringContaining('Claude:') }),
-      ),
+    await fireEvent.click(
+      await screen.findByRole('button', { name: 'Update available — 2.1.0' }),
     );
-  });
+    expect(gateway.installUpdate).toHaveBeenCalledOnce();
 
-  it('sizes the pet from the model rather than letting CSS clamp it', async () => {
-    // Both walkers' `offset-path` values are absolute pixels against
-    // `model.size`, so a width only the stylesheet knew about would leave the
-    // marks orbiting circles that are no longer there.
-    //
-    // The fixture pet asks for 160px. Since the satellite moved out to the
-    // right, the walkers' reach caps the overlay below that — and below the
-    // 152px bubble ceiling too, so raising a bubble no longer narrows anything.
-    // Should the geometry ever pull back inside 152, this assertion fails and
-    // the bubble path needs covering again.
-    const bounded = 240 / OVERLAY_BOUNDS_FACTOR;
-    expect(bounded).toBeLessThan(152);
-    expect(bounded).toBeLessThan(160);
+    emitUpdate({
+      currentVersion: '2.0.0',
+      status: { status: 'downloading', received: 1, total: 4 },
+    });
+    expect(await screen.findByText('Downloading…')).toBeTruthy();
+    expect(
+      screen.queryByRole('button', { name: /Update available/ }),
+    ).toBeNull();
 
-    const { gateway, emit } = fixture();
-    render(App, { props: { gateway, notificationAdapter: notifications } });
-    const overlay = await screen.findByLabelText('CacheBite pet status');
-    expect(overlay.style.width).toBe(`${bounded}px`);
-
-    emit(active('claude', 2, 100));
-    await screen.findByTestId('overlay-toast');
-
-    await waitFor(() => expect(overlay.style.width).toBe(`${bounded}px`));
+    await fireEvent.click(
+      screen.getByRole('button', { name: 'Quit CacheBite' }),
+    );
+    expect(gateway.quit).toHaveBeenCalledOnce();
   });
 });

@@ -1,6 +1,15 @@
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
+pub const MAX_PROVIDER_GROUPS: usize = 8;
+pub const MAX_GROUP_NAME_CHARS: usize = 64;
+
+pub fn is_valid_group_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= MAX_GROUP_NAME_CHARS
+        && !name.chars().any(char::is_control)
+}
+
 pub fn is_valid_pet_id(id: &str) -> bool {
     let bytes = id.as_bytes();
     !bytes.is_empty()
@@ -17,6 +26,7 @@ pub fn is_valid_pet_id(id: &str) -> bool {
 pub enum Provider {
     Claude,
     Codex,
+    Antigravity,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -42,6 +52,7 @@ pub enum FailureClass {
 pub enum UnavailableReason {
     NotInstalled,
     NotSignedIn,
+    NoQuota,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -100,6 +111,13 @@ pub struct ProviderUsageSnapshot {
     pub source: Source,
     pub is_cached: bool,
     pub revision: u64,
+    #[serde(default)]
+    pub groups: Option<Vec<String>>,
+    /// The Antigravity model group these numbers belong to. It can differ from
+    /// the saved preference (the group vanished, or had no quota), so labels
+    /// must read it from here rather than from settings.
+    #[serde(default)]
+    pub group: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -109,6 +127,7 @@ pub enum CollectionOutcome {
     Failed { class: FailureClass },
     CredentialsMissing,
     CliMissing,
+    NoQuota,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

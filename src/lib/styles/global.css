@@ -5,51 +5,69 @@
 html,
 body,
 #app {
-  min-height: 100%;
   margin: 0;
 }
 
 body {
   background: transparent;
-  color: var(--color-text);
+  color: var(--cb-label);
+  /* Artifact: Korean never breaks inside a word; headings balance, body
+     text avoids orphans. Numbers, buttons and one-line labels opt into
+     `white-space: nowrap` where they are drawn. */
+  word-break: keep-all;
 }
 
-main {
-  display: grid;
-  min-height: 100vh;
-  place-items: center;
-  padding: var(--space-4);
+h1,
+h2,
+h3,
+strong {
+  text-wrap-style: balance;
 }
 
-main.panel {
-  width: min(23.75rem, 100%);
-  min-height: 0;
-  padding: 0;
+p,
+li,
+span,
+small,
+code {
+  text-wrap-style: pretty;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Liquid Glass surfaces (Island/Shelf `.glass-l/.glass-d`). */
+.glass {
+  background: var(--cb-glass-bg);
+  backdrop-filter: var(--cb-glass-filter);
+  -webkit-backdrop-filter: var(--cb-glass-filter);
+  border: 0.5px solid var(--cb-glass-border);
+  box-shadow: var(--cb-glass-shadow);
+}
+
+/* The popover material (Popover `.pop-l/.pop-d`). */
+.pop {
+  background: var(--cb-pop-bg);
+  backdrop-filter: var(--cb-pop-filter);
+  -webkit-backdrop-filter: var(--cb-pop-filter);
+  border: 0.5px solid var(--cb-pop-border);
+  box-shadow: var(--cb-pop-shadow);
+}
+
+.dot {
+  display: inline-block;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+
+.meter {
   overflow: hidden;
-  border: 1px solid var(--color-border);
-  border-radius: 14px;
-  background: rgb(250 250 252 / 92%);
-  box-shadow: var(--shadow-panel);
-  backdrop-filter: blur(20px);
-  --color-accent: #0a84ff;
+  background: var(--cb-track);
 }
 
-main[data-window-label='overlay'] {
-  padding: 0;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) main.panel {
-    background: rgb(28 31 36 / 92%);
-  }
-}
-
-:root[data-theme='dark'] main.panel {
-  background: rgb(28 31 36 / 92%);
-}
-
-:root[data-theme='light'] main.panel {
-  background: rgb(250 250 252 / 92%);
+.meter > span {
+  display: block;
+  height: 100%;
 }
 
 .visually-hidden {

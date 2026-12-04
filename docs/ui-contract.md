@@ -1,23 +1,31 @@
 # CacheBite UI 상태 계약 (UI Contract)
 
-이 문서는 CacheBite 펫 UI의 **구현 가능한 상태 계약**을 정의한다.
-시각 디자인(색상 값, 폰트, 정확한 픽셀 치수)은 다루지 않는다.
+이 문서는 CacheBite v2 UI의 **구현 가능한 상태 계약**을 정의한다.
 [architecture.md](architecture.md)의 정규화 스냅샷 모델과 새로고침/실패 정책을 전제로 한다.
+
+> **단일 원본은 디자인 artifact다** — <https://claude.ai/artifact/FvHUSornvQ7TuJ9j3CqnsD>.
+> 문구, 크기, 색, 상태 표(States), 배치(Placement), 모션(Motion-*) 아트보드가 기준이다.
+> 이 문서에 옮긴 수치는 "artifact 값을 옮김"이며, 둘이 어긋나면 artifact를 따르고 이 문서를 고친다.
 
 ## 0. 핵심 결정 요약
 
 | 결정 | 내용 |
 | --- | --- |
-| 펫 상태 기준 | **주 provider 선택제.** 펫(오버레이, 말풍선, 무드)은 사용자가 선택한 주 provider 하나만 반영한다. 나머지 provider는 클릭 패널에서 열람한다. |
-| 상태 구조 | **이중 축.** 5시간 창과 주간 창이 각각 독립적인 심각도를 가지며, 펫 오버레이에 둘 다 상시 표시한다. |
-| 조합 폭발 통제 | GIF 선택과 말풍선 톤은 두 심각도의 최댓값인 **파생 무드(pet_mood)** 하나만 사용한다. |
-| MVP 표현 | GIF는 `idle` 하나만 필수. 사용량 상태는 UI 오버레이(분할 링 + 배지)로 표현한다. 상태별 GIF는 이후 버전의 선택적 에셋이다. |
+| provider 선택 | Claude·Codex·Antigravity 중 **1~3개를 순서대로** 선택한다(빈 선택 불가). 모든 표면이 선택한 provider를 전부 보여 준다. 주/부 provider 구분은 없다. 알림만 첫 번째 provider 기준이다(§7). |
+| 상태 구조 | **이중 축.** 5시간 창과 주간 창이 각각 독립 심각도를 가진다. 표면이 하나만 보여 줄 때는 **가장 빠듯한 한도(tightest)** 를 쓴다. |
+| 색과 숫자 | 색은 항상 **쓴 비율**, 숫자는 `display_as`(남은/쓴 비율). 표시 선호는 수집·갱신·알림에 닿지 않는다. |
+| Desktop style | Compact·Full·Minimal 세 가지(§4). 팝오버는 세 스타일이 함께 쓴다(§5). |
+| D1 자동 펼침 | 한도가 80%·90%를 처음 넘으면 Compact 카드가 6초 펼쳐진다. |
+| D2 트레이 | Minimal에서만 트레이/메뉴 막대에 숫자를 비춘다. macOS는 title, Windows는 tooltip. |
+| D3 포인터 | 단일 클릭 = 열기(Compact 카드 고정 / 팝오버 열기), 더블클릭 = 팝오버 토글, 우클릭 = 네이티브 메뉴. |
+| D4 펫 | Bite 하나만 번들한다. 펫 선택기는 없다. |
+| E2 데이터 없음 | 어떤 provider도 숫자가 없고 확인 중도 아니면 캡슐이 첫 provider 상태를 이름으로 보여 준다: `Claude · Sign in needed` / `Open for details`. 하나라도 확인 중이면 `Checking…`. |
 
 ## 1. 상태 모델
 
 ### 1.1 계층 구조
 
-펫의 표시 상태는 세 값의 조합으로 완전히 결정된다.
+provider 하나의 표시 상태는 아래 값의 조합으로 완전히 결정된다. 선택한 provider마다 따로 계산한다.
 
 ```text
 PetUiState
@@ -28,9 +36,9 @@ PetUiState
   pet_mood:    ok | warn | critical | exhausted             (파생값)
 ```
 
-- `system`이 `active`가 아니면 심각도 링 대신 시스템 배지를 표시한다.
-- `session_sev`, `weekly_sev`는 주 provider 스냅샷에서만 산출한다.
-- `pet_mood = max(session_sev, weekly_sev)` (unknown은 제외, 둘 다 unknown이면 `ok`).
+- `system`이 `active`가 아니면 숫자 대신 상태 안내를 표시한다(§5).
+- `session_sev`, `weekly_sev`는 그 provider의 스냅샷에서 산출한다.
+- Bite의 무드는 provider별 값이 아니라 **선택한 provider 전체의 tightest** 한도로 정한다(§4.5). 데이터가 하나도 없으면 `sleep`.
 
 ### 1.2 시스템 상태 목록과 의미
 
@@ -38,8 +46,8 @@ PetUiState
 
 | 상태 | 의미 | 진입 조건 |
 | --- | --- | --- |
-| `auth_required` | 주 provider 자격 증명이 없거나 무효 | 수집기가 `CREDS_MISSING` 보고 |
-| `unavailable` | 주 provider CLI 미설치 등 수집 경로 부재 | 수집기가 `CLI_MISSING` 보고 (오류가 아님 — 아키텍처 원칙) |
+| `auth_required` | 그 provider의 자격 증명이 없거나 무효 | 수집기가 `CREDS_MISSING` 보고 |
+| `unavailable` | CLI 미설치 또는 구독 쿼터 없음(`unavailable_reason`으로 구분) | 수집기가 `CLI_MISSING` 보고 (오류가 아님 — 아키텍처 원칙) |
 | `error` | 스냅샷 없음 + 마지막 실패가 provider/파싱/내부 오류 | 스냅샷 만료 또는 부재 상태에서 `FETCH_FAIL(class != network)` |
 | `offline` | 스냅샷 없음 + 마지막 실패가 네트워크 계층 | 스냅샷 만료 또는 부재 상태에서 `FETCH_FAIL(class == network)` |
 | `loading` | 최초 조회 진행 중, 캐시 스냅샷 없음 | 앱 시작 직후에만. 백그라운드 갱신은 loading으로 전환하지 않는다 |
@@ -90,7 +98,7 @@ PetUiState
 | `CLI_MISSING` | 수집 경로 자체가 없음 (CLI 미설치 등) |
 | `SNAPSHOT_EXPIRED` | 보유 스냅샷 나이 > `SNAPSHOT_TTL_MIN` |
 | `MANUAL_REFRESH` | 사용자 새로고침 (디바운스 적용) |
-| `PRIMARY_SWITCHED` | 주 provider 변경 |
+| `SELECTION_CHANGED` | 선택한 provider 목록 변경 |
 
 전환표 (행 = 현재 상태, 첫 매치 우선):
 
@@ -107,7 +115,7 @@ PetUiState
 
 - `APP_START`: 유효한 캐시 스냅샷이 있으면 `active`(stale 여부는 나이로), 없으면 `loading` 후 즉시 조회.
 - `MANUAL_REFRESH`: 상태를 바꾸지 않고 조회만 촉발한다. 결과는 위 표의 `FETCH_*`로 처리된다.
-- `PRIMARY_SWITCHED`: 대상 provider의 독립 상태(아키텍처의 provider 독립 원칙)로 `PetUiState` 전체를 재도출한다. 재조회는 불필요하다.
+- `SELECTION_CHANGED`: provider별 상태는 그대로 두고, 표시 행과 tightest만 새 목록으로 다시 도출한다. Claude·Codex actor는 선택과 무관하게 수집하고, Antigravity만 선택됐을 때 자동 갱신을 켠다(`apply_antigravity_schedule`).
 - 실패 반복 시 재시도 간격은 아키텍처의 지수 백오프 정책을 따른다. UI는 백오프를 표시하지 않고 상태만 반영한다.
 
 ### 2.3 수집기 계약 확장 (UI-facing DTO)
@@ -125,312 +133,88 @@ ProviderUiSnapshot = ProviderUsageSnapshot +
 
 | 표면 | 규칙 |
 | --- | --- |
-| 오버레이 링 | 항상 둘 다 표시 (이중 축의 본질). 상반원 = 5시간, 하반원 = 주간 |
-| 클릭 패널 | 둘 다 표시. 5시간 게이지를 위에 배치 |
+| Compact 캡슐·Minimal 배지·트레이 | 모든 provider·창 중 **쓴 비율이 가장 큰 한도** 하나. 동률이면 앞선 provider |
+| Compact 카드·Full 열·팝오버 타일 | 둘 다 표시. 큰 숫자는 그 provider의 더 빠듯한 창(동률이면 주간) |
 | 한 줄 표면 (말풍선, 이후 버전의 OS 알림) | 심각도가 높은 창 우선 → 동률이면 **5시간 창 우선** (더 빨리 변하고 즉시 행동 가능하므로) |
 
-## 4. 오버레이 명세 (MVP)
+## 4. Desktop style (오버레이)
 
-### 4.1 분할 링
+크기·문구는 artifact의 Style-*, Island, Shelf, Ambient 아트보드 값을 옮겼다.
 
-- idle GIF를 둘러싸는 원형 링. **상반원 = 5시간 창, 하반원 = 주간 창.**
-- 각 반원은 `used_percent`만큼 채워지고, 색은 해당 창의 심각도 시맨틱 토큰을 따른다:
-  `sev.ok` / `sev.warn` / `sev.critical` / `sev.exhausted` (실제 색상 값은 시각 디자인 단계에서 결정).
-- `unknown` 창은 중립 토큰(`sev.unknown`)의 비채움 트랙만 표시.
-- `stale`이면 링 색을 유지한 채 불투명도를 낮춘다 (시맨틱: `overlay.stale-dim`).
+### 4.1 Compact
 
-확정 시각 토큰은 라이트/다크 순서로 `ok` `#22c55e`/`#4ade80`, `warn`
-`#f59e0b`/`#fbbf24`, `critical` `#f97316`/`#fb923c`, `exhausted`
-`#dc2626`/`#f87171`, `unknown` `#c3c8ce`/`#4b5563`이며,
-`overlay.stale-dim`은 `0.42`다. 실제 사용처는 `src/lib/styles/tokens.css`의
-`--sev-*`와 `--overlay-stale-dim` 변수를 단일 원본으로 삼는다.
+- Bite(52 px) 옆 유리 캡슐. 캡슐은 Bite의 화면 중앙 쪽에 선다.
+- 캡슐: tightest 숫자 + `{name} · {window}` / `{left|used} · resets in {time}`. provider가 2개 이상이면 provider별 점(최악 심각도, 데이터 없으면 회색).
+- 상태별 대체 문구: 갱신 중 `Refreshing…`(스피너), 리셋 직후 4초 `{name} {window} reset` / `full again · just now`, 휴식 `All limits fine` / `Bite is napping`, 첫 실행 `Checking…`(스피너), 데이터 없음(E2) 첫 provider 상태 / `Open for details`(스피너 없음).
+- 카드(호버·클릭·D1 자동 펼침): 52 + 2 + 300 = 354 px. provider별 미터와 호스트 요약. 제목은 `{lead} is almost out`(≥90%) / `is getting low`(≥70%) / `Plenty left`, 데이터 없음이면 캡슐과 같은 제목.
+- 포인터가 떠나면 6초 뒤 접힌다. 클릭으로 고정한 카드는 다시 클릭할 때까지 열려 있다.
 
-### 4.2 시스템 배지
+### 4.2 Full
 
-`system != active`일 때 링을 숨기고 펫 모서리에 단일 배지를 표시한다.
+- provider별 열을 가진 위젯. 폭 220/240/360 px(1/2/3개). Bite(60 px)는 위젯 윗변을 걷는다.
+- 열: 큰 숫자 = 그 provider의 빠듯한 창, 아래 두 창의 세로 캡슐. 로그인 필요·쿼터 없음은 열 안 문구로.
+- 배너: 갱신 중, 리셋, 휴식. 3개일 때만 하단 `updated {age} ago`.
+- 위젯을 화면 모서리 24 px 안으로 놓으면 모서리에 붙는다.
 
-| 상태 | 배지 시맨틱 | 클릭 패널 안내 문구 (예시) |
+### 4.3 Minimal
+
+- Bite(76 px)가 240 × 120 px 빛 안에 선다. 빛 색 = tightest 심각도, 리셋 직후 `reset`.
+- 배지는 한도가 **70% 이상 쓰였을 때만** 숫자를 보인다.
+- 트레이(D2)가 같은 숫자를 비춘다. 트레이 클릭은 아이콘 옆에서 팝오버를 토글한다.
+
+### 4.4 포인터 (D3)
+
+- 이동 거리 < `DRAG_THRESHOLD_PX`인 단일 클릭 → Compact는 카드 고정, Full·Minimal은 `open_panel`(열기 전용). 더블클릭과 구분하려고 `DOUBLE_CLICK_MS`만큼 기다린다.
+- 더블클릭 → `toggle_panel`.
+- 그 이상 이동 → 네이티브 드래그. 드래그 중 Bite는 `drag` 클립, 말풍선과 걷기는 멈춘다.
+- 우클릭 → 네이티브 메뉴(`show_pet_menu`). 항목 동작은 전부 Rust가 처리한다.
+- 전체화면 숨김 중에도 수집과 상태 계산은 계속된다.
+
+### 4.5 Bite 모션과 홈 존
+
+States 아트보드 "How a clip is picked" 순서를 따른다(`motion/biteMotion.ts`).
+
+1. 클릭·드래그 → `click`·`drag` 즉시.
+2. 어떤 한도든 ≥ 90% → `critical` 반복. 무작위 없음.
+3. ≥ 70% → `warn` 반복, 가끔 `sit`.
+4. 갱신 → `nibble`, 리셋 → `happy` 한 번.
+5. 그 밖에는 8–20초마다 가중 무작위: idle 35, sit 15, sleep 15, walk_left 10, walk_right 10, nibble 10, happy 5.
+6. 5분 입력 없음 → 포인터가 움직일 때까지 `sleep`. 데이터가 없으면 처음부터 `sleep`.
+
+홈 존: Compact는 캡슐 옆(간격 2→34 px), Full은 위젯 윗변(모서리에서 16 px 안), Minimal은 빛 안(양끝 12 px 안). 벽 쪽 걷기는 추첨에서 빠지고, 걷기 거리는 남은 공간으로 잘리며 `MIN_WALK_PX` 미만이면 걷지 않는다. 방향은 가운데 쪽으로 가중된다. `bite_wander`를 끄면 걷지 않는다.
+
+### 4.6 모션 줄이기
+
+시스템 "동작 줄이기"는 모든 클립을 정지 프레임으로 바꾸고, 걷기를 멈추고, 카드 펼침 애니메이션을 페이드로 바꾼다.
+
+## 5. 공용 팝오버
+
+- 폭 340 px. Bite(또는 트레이 아이콘) 옆에서 화면 중앙 쪽으로 열고, 작업 영역 안으로 뒤집기·클램프(8 px). 폭은 줄이지 않는다.
+- 높이는 콘텐츠의 **원래 높이**를 재서 `resize_panel`로 보낸다. 창 높이를 재면 높이가 계속 커지는 래칫이 생긴다. 들어가지 않는 부분은 창이 스크롤한다.
+- 구성: 제목·부제, provider 타일(큰 숫자, 두 미터, 리셋 시각, 상태 줄), 호스트(CPU/RAM/Disk, 볼륨별 상세), `Refresh now`, Settings, `✕`.
+- 다섯 상태(Popover-Variants):
+
+| 상태 | 제목 | 부제 |
 | --- | --- | --- |
-| `auth_required` | 자물쇠 | "Claude CLI에 로그인하세요: `claude login`" |
-| `unavailable` | 슬래시 원 | "Codex CLI가 설치되어 있지 않습니다" |
-| `error` (일반) | 경고 삼각형 | "사용량을 가져오지 못했습니다. 잠시 후 재시도합니다" |
-| `error` + `cli_incompatible` | 경고 삼각형 (동일) | "Codex CLI가 이 CacheBite 빌드를 거부했습니다. CacheBite를 업데이트하세요" |
-| `offline` | 구름/오프라인 | "네트워크에 연결할 수 없습니다" |
-| `loading` | 스피너 | "사용량을 불러오는 중" |
+| 넉넉함 | `Plenty left everywhere` | `Updated {age} ago` |
+| 빠듯함 | `{name} {window} is low` / `is almost out` / `Limit reached · resets in {time}` | `Updated {age} ago` |
+| 섞임 | tightest 기준 제목, 타일마다 `Stale · {age}`·쿼터 없음 안내 | `Updated {age} ago` |
+| 오프라인 | `You’re offline` | `Showing the last values · {age} ago` |
+| 첫 실행 | `Checking your limits…` | `This takes a few seconds` |
 
-### 4.3 포인터 동작
+- 숫자가 없는 타일은 안내 문구를 보인다: `Sign in to the {CLI} CLI` + 로그인 명령, 쿼터 없음 안내, 오류 안내(§1.2, `systemGuidance.ts`).
+- 팝오버는 `✕`, 더블클릭, 트레이 클릭, 단축키로만 닫힌다. 포커스 이탈로 닫히지 않는다.
 
-- 이동 거리 < `DRAG_THRESHOLD_PX`인 더블클릭 → 패널 토글(`toggle_panel`). 단일 클릭은 아무것도 열지 않는다.
-- 그 이상 이동 → 드래그. 드래그 중에는 상호작용 애니메이션과 말풍선을 중지한다(아키텍처의 드래그 정책).
-- 우클릭 → 네이티브 컨텍스트 메뉴(`show_pet_menu`). 항목은 패널 표시/숨기기, 펫 숨기기(전역 단축키와 동일한 래치), CacheBite 종료. 렌더러는 팝업 요청만 보내고 항목 동작은 전부 Rust에서 처리한다. 드래그 제스처는 주 버튼으로만 열린다.
-- 전체화면 앱 감지로 펫이 숨겨진 동안에도 수집과 상태 계산은 계속된다. 표시만 중단한다.
+### 5.1 업데이트 표시
 
-### 4.4 링 모드 (큰 원 / 작은 원)
+업데이트 상태는 Settings의 **Version 행**에 둔다. `Up to date`, `Update available — {version}`(누르면 설치 후 재시작), `Update failed`(설치 버튼 없음). 실패해도 사용량 수집과 팝오버는 그대로 동작한다.
 
-`ring_mode: 'single' | 'double'`은 `Settings`에 저장되는 **순수 표시 선호**다(기본 `single`).
-수집, 새로고침 일정, 알림 라우팅, 펫 무드 산출 중 어느 것에도 영향을 주지 않는다.
+## 6. Bite 클립 계약
 
-| 항목 | 규칙 |
-| --- | --- |
-| 큰 원 | **항상** `primary_provider`. 연결 상태에 따른 교체(스왑)나 자동 강등은 없다 |
-| 큰 원 중앙 | 사용자가 고른 펫. 펫은 provider를 뜻하지 않으며 선택도 독립적이다 |
-| 작은 원 | `ring_mode === 'double'`일 때만 렌더 |
-| 작은 원 provider | `secondaryProvider(primary)` — primary의 반대편이 자동 배정된다. 사용자가 손으로 지정하는 UI는 없다 |
-| 작은 원 중앙 | `active`면 **5시간 사용률 숫자**, 그 외에는 §4.2 배지. provider 로고는 §4.5의 작은 원 워커가 들고 있다 |
-
-작은 원 기하: 큰 원 한 변의 **36%**, 중심을 큰 원 중심에서 거리 **70%**(`SATELLITE_DISTANCE`),
-방위각 **우하 α**(`SATELLITE_BEARING`) 지점에 둔다. 두 원은 6.75%p 떨어져 있어 겹치지 않으며,
-배치를 정하는 것은 두 원의 **외접 공통접선**이다 — 두 접선이 **α ≈ 22.9°**(`TANGENT_HALF_ANGLE`)로
-수렴해, 같은 원이 멀어지는 것을 제3자가 보는 원근으로 읽힌다. 접선 자체는 **렌더하지 않는다**.
-배치 규칙일 뿐이고, 그리면 오버레이에 시각적 소음이 된다.
-
-**방위각이 접선 반각과 같은 것은 우연이 아니다.** 작은 원의 최하단이 큰 원의 최하단을 넘지 않으려면
-`SATELLITE_DISTANCE × sin(방위각) ≤ RING_OUTER_RADIUS − 작은 원 반지름`이어야 하고, 우변을 거리로
-나눈 값이 정확히 `sin(접선 반각)`이다. 즉 제약은 `방위각 ≤ 접선 반각`이며, **등호를 취하면 두 원의
-최하단이 하나의 수평선에 놓인다** — 아래쪽 접선이 수평으로 떨어져, 같은 바닥에 선 두 원 중 먼 쪽이
-뒤로 물러난 구성이 된다. 더 세우면 작은 원이 펫 아래로 처지고, 더 눕히면 아래의 크기 예산을
-가로축에서 헛되이 쓴다.
-
-접점은 각 원의 **중심선에 수직인 극점이 아니라** 그 점에서 α만큼 돌아간 지점이다(`방위각 + α − 90°`).
-극점끼리 이으면 두 선이 평행해져 수렴 자체가 성립하지 않는다. 수렴하는 구성은 외접 공통접선 하나뿐이다.
-
-아크는 §4.1의 분할 링을 **스타일 변경 없이 그대로** 쓴다 — 획 두께, 트랙 불투명도, 심각도 색이
-큰 원과 동일해야 두 링이 같은 것으로 읽힌다. 유일한 예외는 `5H`/`WK` 라벨을 숨기는 것으로,
-이 크기에서는 약 4px로 렌더되고 좌표가 viewBox 밖이라 퍽을 벗어나 큰 원 위로 삐져나온다.
-
-**작은 원 내부 숫자는 5시간 창이되, 5시간 창에 값이 아예 없으면 주간 창으로 떨어진다**
-(`satelliteReading`, `models.ts`). provider가 프로모션으로 5시간 한도 자체를 없애는 기간이 있고,
-그때 해당 창은 0이 아니라 **값 없음**을 보고한다 — 5H에 고정해 두면 이벤트 내내 퍽이 비어 버린다.
-
-**심각도로 창을 고르지는 않는다.** "더 나쁜 쪽"을 쓰면 위와 같이 `5H`/`WK` 라벨이 숨겨져 있어
-어느 한도를 말하는지 알 방법이 없어진다. 반면 **부재로만 전환**하면 상반원이 비어 있는 상태가
-그 자체로 단서가 된다. 색은 표시 중인 창의 `severity`를 따르므로(`--sev-*`), 빈 상반원 옆에
-하반원 색으로 물든 숫자는 주간 값일 수밖에 없다. 두 창 모두 값이 없으면 `0`이 아니라 `—`를 쓴다
-(`0`은 "아직 안 썼음"으로 읽힌다). 링의 `aria-label`이 이미 같은 수치를 싣고 있으므로 숫자는 `aria-hidden`이다.
-글자 크기는 `SATELLITE_READOUT_RATIO`로 `model.size`에서 픽셀로 계산해 넘긴다 — CSS `font-size`의 `%`는
-상속된 글자 크기 기준이라 오버레이 폭을 모른다. 서체는 `ui-rounded, var(--font-mono)`로, macOS에서는
-시스템 SF Pro Rounded가 잡히고 다른 OS는 모노로 내려간다. **폰트 파일은 번들하지 않는다** — Apple 폰트
-라이선스는 Apple 플랫폼 밖 재배포를 허용하지 않는다.
-
-링 뒤에는 퍽(원판, `--satellite-puck`)을 깔아 큰 원과 겹치는 구간에서 별개 물체로 읽히게 한다.
-퍽 색은 **테마와 무관하게 고정**이다 — 두 provider 마크가 어두운 바탕을 전제로 그려졌고
-Codex 글리프가 knockout이라 라이트 모드에서 흰 퍽을 쓰면 프롬프트 글리프가 하얗게 뚫린다.
-
-**링별 상태는 독립적이다.** 한쪽의 `stale`이나 비-`active` 상태가 다른 쪽을 지우지 않는다
-(§5 provider 독립성). 미연결(`auth_required` / `unavailable`) provider도 작은 원을 유지하고
-§4.2 배지로 표시한다 — 강등하지 않는 이유는 설정이 화면을 그대로 설명해야 하기 때문이다.
-`double`을 골랐는데 원이 하나만 보이면 설정이 거짓말을 하는 셈이 된다.
-
-**배지는 숫자가 있던 자리, 즉 퍽 중앙에 놓는다.** 같은 사실을 형태만 바꿔 말하는 것이라
-provider가 `active`를 드나든다고 문장의 위치가 옮겨 다녀서는 안 된다. 모서리에 붙이면 퍽이
-그리는 원 바깥으로 나가 "작은 원의 상태"가 아니라 "작은 원에 붙은 무언가"로 읽힌다.
-지름은 글자 크기와 마찬가지로 `SATELLITE_BADGE_RATIO`로 `model.size`에서 픽셀 계산해
-`--badge-size`로 넘긴다 — `SystemBadge`의 기본 `2rem`은 오버레이 폭을 모르고, 퍽이 큰 원의
-36%인 이 크기에서는 원판을 거의 덮는다. 비율은 세 자리 숫자가 차지하는 폭에 맞춰 두었다.
-
-접근명은 의도적으로 비대칭이다. 큰 원은 `"Provider usage: …"`로 남고 작은 원만
-`"Codex usage: …"`처럼 provider명을 갖는다. 큰 원은 primary 설정이 가리키는 것이고 패널이
-이미 이름을 붙여 주지만, 작은 원은 "다른 하나"라서 스스로를 밝혀야 한다.
-
-포인터 표면은 큰 원 ∪ 작은 원이다. 작은 원 위에서도 드래그·더블클릭·우클릭이 §4.3과 동일하게
-동작해야 하며, 작은 원의 표면은 `aria-hidden`이고 역할이 없다 — 이미 이름을 가진 컨트롤의
-중복 타격 영역일 뿐이고, 같은 이름의 두 번째 컨트롤은 접근성 트리를 모호하게 만든다.
-키보드 경로(`Enter`/`Space`)는 큰 원의 표면이 계속 담당한다.
-
-### 4.5 궤도 워커 (각 링의 provider 마크)
-
-각 원의 바깥 가장자리를 도는 provider 마크다. **큰 원의 마크는 두 링 모드 모두에서 항상 렌더되고**,
-작은 원의 마크는 `double`에서만 나타난다. 두 원은 이제 떨어져 있으므로 궤도도 **각자 독립된 원**이다 —
-합집합 아웃라인은 폐기되었다.
-
-존재 이유는 정보 비대칭 해소다. 펫은 사용자가 고르는 장식이라 provider를 뜻하지 않으므로, 마크가
-없으면 화면 어디에도 primary의 정체가 없다. 작은 원의 마크는 여기에 대칭을 준다 — 두 링이 각자
-자기 마크를 태우고, 작은 원 안쪽은 §4.4의 숫자를 위해 비워진다.
-
-| 항목 | 규칙 |
-| --- | --- |
-| 큰 원 마크 provider | **항상** `primary_provider`. 연결 상태에 따라 교체되지 않는다 |
-| 작은 원 마크 provider | **항상** `secondaryProvider(primary)` — 작은 원과 같은 파생값이며 따로 저장되지 않는다 |
-| 기하 | `orbitPath.ts` 단일 출처. 큰 마크 한 변 `WALKER_SIZE` = 오버레이의 14%, 작은 마크 `SATELLITE_WALKER_SIZE` = 9%. 중심선은 도는 원의 바깥 획에 발이 닿도록 놓인다 |
-| 작은 마크를 줄이는 이유 | 14%를 그대로 쓰면 작은 원 지름의 39%가 되어(큰 마크는 큰 원의 15%) 같은 생물이 두 거리에 있는 것으로 읽히지 않는다 |
-| 궤도 | 각 원의 완전한 원 하나씩. **큰 원의 궤도는 링 모드와 무관하게 동일하다** — 모드에 따라 바뀌면 모드가 펫 크기를 건드리는 셈이 된다 |
-| 회전 | `offset-rotate: auto`. 아래쪽에서는 거꾸로 서며, 이는 바깥에서 본 구(球) 위의 보행자로 의도된 것이다 |
-| 방향 | 실행마다 무작위(`orbitDirection(roll)` 순수 함수 + 호출부 난수). overlay 창에서만 난수를 소비하며, **두 마크가 같은 방향을 공유**한다 — 반대로 돌면 하나의 장면으로 읽히지 않고, 난수도 두 번 소비된다 |
-| 주기 | 큰 마크 26s(`WALK_DURATION_S`). 작은 마크는 **선속도**를 맞춰 `26 × (SMALL_ORBIT / BIG_ORBIT) ≈ 11.2s`로 파생한다. 같은 주기를 주면 작은 마크가 큰 마크의 43% 속도로 기어간다 |
-| 렌더 조건 | 작은 마크는 작은 원의 `system` 상태와 **무관하게** 렌더한다 — 연결에 실패한 provider일수록 어느 쪽인지 알아야 한다 |
-| 접근성 | 큰 마크만 `role="img"` + `"Primary provider: Claude"`. 작은 마크는 `aria-hidden`이다 — 작은 원의 링이 이미 `"Codex usage: …"`로 자기 이름을 밝히므로, 마크에까지 이름을 붙이면 같은 provider가 세 번 읽힌다 (§4.4의 링 이름 비대칭과 같은 원칙) |
-| 포인터 | 둘 다 `pointer-events: none`. 패널이 이미 싣고 있는 정보의 장식적 중복이므로 아래 드래그 표면을 절대 가로채지 않는다. **부작용은 의도된 것이다** — 큰 마크의 중심선(52.25%)이 드래그 표면 반경(50%)보다 바깥이라 몸통의 약 ⅔가, 작은 마크도 마찬가지로(중심선 22.5% vs 표면 18%) 표면 밖에 놓인다. 즉 화면에 보이는 로고를 잡아도 드래그가 걸리지 않는다. 히트 영역을 궤도까지 넓히면 링 바깥 투명 영역이 전부 드래그 대상이 되어 오버레이 창 전체를 잡게 되므로, 사각지대를 남기는 쪽을 택했다 |
-
-**z-order가 원근을 싣는다 — 마크 하나가 아니라 그룹 단위로.**
-
-```
-z 3   큰 마크                          가까움
-z 2   포인터 표면 (투명)
-z 1   큰 링 · 펫 · 배지
-z 0   작은 링 · 숫자 · 작은 마크        멀음
-```
-
-큰 원이 원근 콘의 가까운 쪽이므로 큰 마크는 작은 원 **앞을** 지나고, 작은 원은 먼 쪽이므로 그 마크는
-큰 링 **뒤로** 지난다. 두 문장은 같은 하나의 규칙이다. 작은 마크만 큰 링 위로 올리고 싶어지는데
-(아크에 잘리지 않게 하려고) **그렇게 하면 먼 것이 가까운 것을 가려 원근이 무너진다** — 가독성 논거와
-원근 논거를 섞으면 나오는 결과이니 주의하라.
-
-제대로 하는 비용은 거의 없다: 작은 마크의 궤도 중심선은 오버레이 중심에서 최소 47.5까지만 가까워지고
-큰 링 아크의 바깥 가장자리는 45.25이므로, 몸통의 약 1/4만 획 뒤로 잠깐 들어간다. 펫(`inset: 16%`,
-박스 16~84)에는 작은 마크의 최소 x가 87.5라 아예 닿지 않으므로 마크가 통째로 사라지는 구간은 없다.
-
-교차를 완전히 없애려면 `SATELLITE_DISTANCE`를 두 궤도 반지름의 합(74.75) 이상으로 밀어야 하지만,
-그러면 아래 예산을 넘겨 펫이 줄어든다. 표시 선호가 펫 크기를 바꾸지 않는다는 원칙이 교차 회피보다
-우선한다.
-
-**오버레이 크기 상한은 이제 펫이 아니라 워커의 도달 범위가 결정한다.** `OVERLAY_BOUNDS_FACTOR`는
-중심에서 가장 멀리 나가는 요소까지의 거리를 2배한 값(**1.83**)이고, `overlaySize`는
-`OVERLAY_WINDOW_PX / OVERLAY_BOUNDS_FACTOR`로 클램프된다. 즉 240px 창에서 펫은 최대 약 **131px**다.
-**두 링 모드에 동일하게 적용한다** — 모드 전환이 펫 크기를 바꾸면 표시 설정이 아니라 레이아웃
-변경이 되기 때문이다. 방위각이 45°보다 작으므로 상한을 정하는 것은 **작은 원 궤도의 우측 바깥**이다.
-
-도달거리 계산은 **마크의 회전을 포함해야 한다**. `offset-rotate: auto`가 마크를 궤도와 함께 돌리므로
-한 변 `s`인 정사각형의 x축 반너비는 `s/2`가 아니라 `(s/2)(|sin θ| + |cos θ|)`이고, 최댓값은 궤도가
-가장 바깥으로 나가는 θ=0이 아니라 `tan θ = h/(r+h)` 지점에 있다(작은 마크의 경우 θ ≈ 9.5°).
-마크를 축 정렬 정사각형으로 두면 도달거리를 0.37 과소평가해, **상한 크기를 정확히 요구하는 패키지가
-우측에서 잘린다** — 이 계수의 존재 이유가 "아무것도 잘리지 않게 한다"이므로 그건 계약 위반이다.
-
-번들된 펫 패키지는 전부 `defaultSize` 128을 선언하므로 이 상한은 아직 그것들을 건드리지 않지만,
-**여유는 약 1.9%p뿐이다**(도달 91.85 대 예산 93.75). `SATELLITE_DISTANCE`나 `SATELLITE_SIZE`를 키우는
-것뿐 아니라 **방위각을 0에 가깝게 눕히는 것도** 같은 예산을 쓴다 — 정사각형 창에서 수평 배치는
-가로축 하나에 도달거리를 몰아주는 반면 대각선은 가로·세로로 나눠 갖기 때문이다. 128px보다 큰
-패키지(테스트 픽스처의 160px 등)는 이제 131px로 클램프된다 — 이전 상한이 172px였으므로 그만큼
-좁아진 것이다.
-
-말풍선이 떠 있는 동안 펫이 좁아지는 천장(152px)은 그대로 남아 있지만, **현재 기하에서는 걸리지
-않는다** — 기본 상한 131px이 이미 그보다 작기 때문이다. 기하를 되돌려 상한이 152px를 넘게 되면
-다시 살아난다. 이 클램프가 **CSS가 아니라 `overlaySize`에** 있어야 하는 이유는 변하지 않았다:
-워커의 `offset-path`는 오버레이 상자에 대한 절대 픽셀이고 CSS `path()`는 퍼센트를 받지 않으므로,
-스타일시트만 아는 폭이 생기면 마크가 더 이상 존재하지 않는 원을 돌게 된다.
-
-**감축 모션**: `prefers-reduced-motion: reduce`에서 애니메이션만 정지하고 마크는 궤도 위에 남는다.
-**미지원 엔진**: `offset-path`가 없으면(WebKit 16 / WebKitGTK 2.38 미만) 마크는 멈추는 게 아니라
-`top:0; left:0`에 박제되어 링 밖 모서리에 남는다. `@supports not (offset-path: …)`로 숨긴다 —
-패널이 이미 담고 있는 정보라 사라지는 쪽이 정직한 퇴화다.
-
-**테마 불변 토큰**: `--logo-claude`, `--logo-codex-from`, `--logo-codex-to`, `--satellite-puck`은
-라이트/다크에서 **동일하다**. 두 provider 마크가 어두운 바탕을 전제로 그려졌고 Codex 글리프가
-knockout이라, 테마별로 흔들면 라이트 모드에서 프롬프트 글리프가 하얗게 뚫린다.
-
-**로고 아트 출처**: `docs/assets/provider-logos/`(`claude-code.png`, `codex.png`)는 **추적 대상
-원본이며 런타임에 로드되지 않는다**. `ProviderLogo.svelte`가 좌표를 벡터로 재현해 인라인 SVG로
-들고 있고, PNG는 그 좌표가 어디서 나왔는지 되짚기 위한 근거일 뿐이다. 펫 아트(`docs/UI-plan/`)가
-`scripts/build-pet-packages.py`를 거쳐 패키지로 번들되는 것과 달리 이쪽은 빌드 경로가 없다 —
-자산 프로토콜 스코프(`$APPDATA/pets/*/frames/*.png`)에도 해당하지 않으므로, 이미지를 직접
-참조하도록 바꾸면 로드에 실패한다.
-
-## 5. 클릭 패널 정보 구조
-
-패널은 펫 근처에 앵커되고 디스플레이 경계 안으로 클램프된다. 3단 구조:
-
-```text
-┌────────────────────────────────────────┐
-│ Usage                             (✕)  │  ✕ = 패널 닫기 (절대 위치, 흐름 밖)
-├──────────────────┬─────────────────────┤
-│ Claude ★    Pro  │ Codex        Plus   │  ★ = 주 provider, plan_type은 있을 때만
-│ 5시간       82%  │ 5시간         41%   │
-│ ▓▓▓▓▓▓▓▓░░       │ ▓▓▓▓░░░░░░          │
-│ 리셋까지 1시간 12분│ 리셋까지 3시간 40분  │
-│ 주간        94%  │ 주간          58%   │
-│ ▓▓▓▓▓▓▓▓▓░       │ ▓▓▓▓▓▓░░░░          │
-│ ● Fresh · 2분 전 │ ● Fresh · 5분 전    │
-│ 상태 줄 (컬럼마다)│ 상태 줄 (컬럼마다)   │
-├──────────────────┴─────────────────────┤
-│ 푸터                                    │
-│  [지금 새로고침] [주 provider로 설정]     │
-│  [설정] [종료]                          │  종료 = CacheBite 프로세스 종료
-└────────────────────────────────────────┘
-                   ↑ 1px 세로 구분선
-```
-
-규칙:
-
-- 컬럼 수는 **연결된 provider 수에서 파생**된다. 사용자가 고르는 설정이 아니다. `auth_required` / `unavailable`만 미연결로 보며, `error` / `offline` / `loading`은 연결된 provider의 상태이므로 컬럼을 유지한다 — 그러지 않으면 네트워크가 잠깐 끊길 때마다 패널이 1↔2컬럼으로 튄다. 한쪽의 실패가 다른 쪽 표시를 막지 않는다는 provider 독립 원칙은 그대로다.
-- **하나도 연결되지 않았으면 둘 다 표시한다.** 숨김은 "다른 쪽이 연결돼 있을 때"만 성립하는 판정이며, 전부 숨기면 두 provider의 로그인 안내가 화면 어디에도 남지 않는다.
-- **미연결 provider를 숨긴다는 것은 그 provider를 연결할 수 있다는 사실이 패널에서 사라진다는 뜻이다.** 최초 온보딩(둘 다 미연결)에서는 둘 다 보이므로 경로가 살아 있지만, 한쪽만 쓰는 사용자는 나머지 하나의 존재를 패널로 알 수 없다. "연결된 것만 보여 준다"를 택한 대가이며 의도된 계약이다.
-- 컬럼 순서는 `claude`, `codex`로 **고정**이다. primary를 앞으로 끌어오지 않는다 — "주 provider로 설정"을 누른 순간 두 컬럼이 자리를 맞바꿔 방금 읽던 수치가 반대편으로 튄다. ★가 이미 primary를 표시한다.
-- 폭은 **380px 고정**이고 높이만 콘텐츠를 따른다. 컬럼이 1개로 접혀도 창 폭은 그대로이며 남은 컬럼이 폭 전체를 차지한다.
-- 컬럼 본문은 해당 provider의 `PetUiState` 파생 규칙을 그대로 재사용한다 (주 provider 여부와 무관하게 동일한 도출 함수). freshness 줄과 상태 안내문도 **컬럼마다** 있다.
-- **요금제 칩은 provider가 등급을 보고할 때만 뜬다.** Codex는 JSON-RPC 응답에서, Claude는 자격증명 파일의 `subscriptionType`에서 온다 — Claude 사용량 엔드포인트에는 등급 필드가 없다. 값이 없으면 칩을 렌더하지 않으며 레이아웃은 그대로다.
-- **Claude 등급은 CLI가 캐시한 값이다.** 요금제를 올려도 재로그인 전까지 갱신되지 않는다. CacheBite는 자격증명 파일을 **쓰지 않으므로** 이를 고칠 수 없고, 고쳐서도 안 된다.
-- **`CLAUDE_CODE_OAUTH_TOKEN`으로 로그인하면 Claude 칩이 없다.** 그 경로는 자격증명 파일을 거치지 않아 등급이 기록될 자리가 없다.
-- "지금 새로고침"은 아키텍처의 디바운스 정책을 따르고, **보이는 provider 전부**를 대상으로 한다. 그중 하나라도 디바운스 중이면 비활성화한다 — "안 바쁜 쪽만 보내기"는 버튼 하나가 상황에 따라 다른 개수의 요청을 내보내게 만들어 예측 가능성을 잃고, 네이티브 디바운스가 어차피 중복을 흘려버리므로 얻는 것도 없다. 라벨은 컬럼 수와 무관하게 항상 `Refresh now`다 — 컨트롤의 의미가 어느 쪽이든 같고, provider가 연결·해제될 때마다 라벨이 바뀌면 푸터가 들썩인다.
-- **푸터 버튼은 `0.8125rem`(주 동작), `0.75rem`(설정·종료)이다.** 문서 기본값 16px를 상속하면 380px 패널 절반에 `Set Claude as primary`가 들어가지 않아 두 줄로 접힌다. 패널의 나머지 텍스트도 11~13px이므로 16px 쪽이 이질적이었다. `white-space: nowrap`으로 줄바꿈 자체를 막아, 라벨이 길어지면 접히는 대신 넘쳐서 눈에 띄게 한다.
-- "주 provider로 설정"은 **보이는 컬럼 중 primary가 아닌 하나**를 겨냥하며 그 이름을 라벨에 싣는다(`Set Codex as primary`). 대상이 없으면(보이는 것이 primary 하나뿐) 비활성이다. primary는 자동 강등되지 않으므로 숨겨진 provider를 가리킬 수 있고, 그때는 남은 컬럼이 곧 대상이 된다.
-- 패널 자체의 로딩 스켈레톤은 `loading`일 때만 사용한다. 백그라운드 갱신 중에는 기존 값 유지.
-- 설정 항목: 테마(시스템/라이트/다크), 네이티브 알림, 보조 provider 알림, 주 provider 선택, **펫 선택**, 말풍선 켜기/끄기, 로그인 시 시작.
-- 주 provider 선택은 게이지에 표시할 사용량 출처만 정한다. 펫 선택은 그와 독립된 항목이며, 한쪽을 바꿔도 다른 쪽은 유지된다.
-- 펫 목록은 설치된 패키지를 네이티브가 열거해 채운다(`list_pet_packages`). 열거가 실패하면 현재 선택된 펫만 표시해 활성 펫이 화면에서 사라지지 않게 한다.
-- 패널은 **지원되는 플랫폼에서 항상 위**로 떠 있고 외부 클릭으로 닫히지 않는다. always-on-top을 거부하는 컴포지터에서는 패널이 뒤로 밀릴 수 있다. 닫기 수단은 두 가지이며 둘 다 명시적 제스처다: 헤더 우측 상단의 `✕`, 그리고 펫 더블클릭. 둘 다 패널만 숨긴다(프로세스는 계속 실행된다). 포커스 상실이나 외부 클릭으로는 닫히지 않는다.
-- `✕`는 레이아웃 흐름 밖의 절대 위치 요소다. 추가·제거가 헤더·본문·푸터의 치수나 `resize_panel`에 보고되는 측정 높이를 바꾸지 않아야 한다.
-- 탭 스트립이 사라지면서 `✕`가 컨트롤 위에 얹히던 겹침 계약도 함께 폐기되었다. 이제 `✕`가 덮는 것은 헤더의 자체 여백뿐이고, 헤더가 셸 안쪽 폭 전체를 차지한다는 사실만 e2e로 고정한다(`renderer.spec.ts`).
-- **`✕`는 사용량 화면에만 있다.** Settings 화면(`← Back`으로 복귀)과 시작 로딩·실패 화면에서는 `UsagePanel`이 마운트되지 않아 `✕`가 없다. 시작 실패 화면에서는 창의 작업표시줄 항목이 유일한 닫기 경로다 — 패널 창에 `skipTaskbar`를 설정하지 않는 이유가 여기에도 있다.
-- 펫 더블클릭은 **토글**이다. 숨겨져 있으면 열고 포커스를 주며, 보이면 숨긴다. 판단은 네이티브가 패널의 실제 가시성으로 내린다(`panel_toggle`) — 렌더러는 패널 상태 사본을 갖지 않는다. 표시 요청 직후 렌더러 높이 측정을 기다리는 동안(`PANEL_LAYOUT_GRACE`)은 아직 화면에 없어도 "보이는 것"으로 취급한다. 그래야 연속 더블클릭의 두 번째가 방금 건 표시를 취소한다.
-- always-on-top을 거부하는 컴포지터에서 패널이 다른 창 뒤로 밀린 경우, 더블클릭 한 번은 그것을 **숨긴다**(전면화가 아니다). 복구는 한 번 더 더블클릭하는 것이며, 이때 표시 경로가 전면화와 포커스를 함께 수행한다. 토글의 예측 가능성을 포커스 기반 분기보다 우선한 결과다.
-- 푸터의 "종료"는 CacheBite 프로세스를 종료한다(`app.exit(0)`). 패널 숨김과 혼용하지 않는다.
-
-## 5.1 업데이트 알림 (`UpdateNotice`)
-
-새 릴리스가 있으면 탭 위, `UsagePanel` 앞에 배너가 붙는다. 배너 유무는 패널 높이를 바꾸므로 기존 `ResizeObserver` → `resize_panel` 경로가 그대로 처리한다. `resizePanel`을 직접 호출하지 않는다 — 그 명령은 패널 노출 게이트를 겸하므로 방금 닫은 패널을 다시 열 수 있다.
-
-```text
-┌──────────────────────────────────┐
-│ ▲ Update available — 0.1.0-b5    │  ← role="status" aria-live="polite"
-│   [Install and restart] [Later]  │
-├──────────────────────────────────┤
-│ [Claude ★] [Codex]  탭            │
-│ ...                              │
-└──────────────────────────────────┘
-```
-
-`updateViewModel(state, dismissedVersion)`가 두 화면(배너와 설정)에 필요한 모든 문자열을 만든다:
-
-| status | headline | detail | primary (action) | dismissible | settingsLine |
-|---|---|---|---|---|---|
-| `idle` | — | — | — | — | `Not checked yet` |
-| `checking` | — | — | — | — | `Checking…` |
-| `up_to_date` | — | — | — | — | `Up to date` |
-| `available` | `Update available — {version}` | 잘라낸 릴리스 노트 | `Install and restart` (`install`) | 예 | `Update available — {version}` |
-| `downloading` | `Downloading update` | `{pct}%`, `total`이 null이면 `Downloading…` | `Install and restart` (`install`, 비활성) | 아니오 | `Downloading…` |
-| `installing` | `Installing {version}…` | `CacheBite will restart.` | (`install`, 비활성) | 아니오 | `Installing…` |
-| `failed` | `Update failed` | 사유별 한 문장 | `Try again` (**`check`**) | 예 | `Update failed` |
-
-규칙:
-
-- **`primaryAction`이 어느 명령을 보낼지 정한다.** `failed`의 `Try again`은 반드시 `check`다 — 네이티브 `UpdateService::install`은 상태가 `available`이 아니면 즉시 반환하므로, 재시도를 `installUpdate`에 연결하면 버튼이 아무 일도 하지 않는다.
-- `visible`은 `idle`/`checking`/`up_to_date`에서 `false`다.
-- **해제(dismiss)는 두 종류이며 서로 독립이다.** `available`은 버전으로 키를 잡으므로(`dismissedVersion === version`) 더 새 릴리스는 다시 제안된다. `failed`는 키로 삼을 버전이 없으므로 별도의 세션 플래그(`failureDismissed`)를 쓰고, 상태가 `failed`를 벗어나는 순간 호출자가 지운다. 따라서 재시도가 또 실패하면 배너는 다시 나타난다.
-- `downloading`/`installing`은 **항상** 보인다. 어느 해제도 진행 중인 작업을 가릴 수 없다.
-- 두 해제 모두 렌더러 세션 상태다. 재시작하면 다시 나타난다. 설정 화면은 언제나 참값을 보여주므로 영구히 숨겨지는 정보는 없다.
-- 실패 문장에는 URL·호스트·경로가 들어가지 않는다. 네이티브가 사유를 타입으로 분류하므로 렌더러가 전송 계층 세부를 되풀이할 이유가 없다.
-- 설정 화면에는 읽기 전용 `Version` 행과 `Updates` 상태 줄, `Check for updates` 버튼이 있다. 이 버튼만 자동 주기(15분 floor)를 무시한다.
-- 오버레이(펫)에는 업데이트 표시가 없다. 말풍선도, OS 알림도 쓰지 않는다.
-
-## 6. GIF 에셋 계약 (상태별)
-
-기존 에셋 계약("첫 구현은 idle 하나 필수")을 유지하면서 선택 상태 키를 표준화한다.
-
-| 상태 키 | 필수 여부 | 재생 시점 |
-| --- | --- | --- |
-| `idle` | **필수** | 기본. 다른 키가 없을 때의 최종 폴백 |
-| `idle_warn` | 선택 | `pet_mood == warn` |
-| `idle_critical` | 선택 | `pet_mood == critical` |
-| `idle_exhausted` | 선택 | `pet_mood == exhausted` |
-| `sleep` | 선택 | `system ∈ {unavailable, offline}` |
-| `dragging` | 선택 | 드래그 중. 패키지가 이 키를 선언한 경우에만 요청한다 |
-
-폴백 체인: **요청 상태 키 → `idle`.** 중간 단계 폴백(예: critical→warn)은 두지 않는다 — 제작자가 일부만 만들어도 결과가 예측 가능해야 한다.
-
-`dragging`은 예외적으로 요청 단계에서 걸러진다. 선언되지 않은 `dragging`을 요청하면 드래그가 끝날 때까지 무드 신호가 기본 `idle`로 덮여 사라지므로, 선언되지 않았다면 애초에 요청하지 않고 사용량 기반 키를 유지한다. 폴백 체인 자체는 그대로다.
-
-표에 없는 시스템 상태(`auth_required`, `error`, `loading`)는 항상 `idle`을 요청한다. 이 상태들의 시각 신호는 GIF가 아니라 §4.2의 시스템 배지가 담당한다.
-
-매니페스트는 기존 계약(식별자, 표시 이름, 기본 크기, 애니메이션 소스, 프레임 타이밍) 위에 `states` 맵으로 위 키를 선언한다. 선언되지 않은 키는 존재하지 않는 것으로 취급한다. 이 확장은 수집기/윈도 인터페이스를 변경하지 않는다.
+- 클립 11종을 이름으로 재생한다: `idle`, `walk_left`, `walk_right`, `sit`, `sleep`, `nibble`, `happy`, `click`, `drag`, `warn`, `critical`.
+- `click`·`happy`·`nibble`은 한 번 재생하고 직전 반복 클립으로 돌아간다(`ONE_SHOT_CLIPS`).
+- 동작 줄이기에서는 클립마다 정지 프레임(`stillIndex`)을 보인다.
+- manifest는 `idle`만 필수다. 선언되지 않은 클립은 `idle`로 대체한다. 패키지는 `scripts/build-pet-packages.py`가 소스 시트에서 만든다.
 
 ## 7. 말풍선과 알림 규칙
 
@@ -449,7 +233,7 @@ knockout이라, 테마별로 흔들면 라이트 모드에서 프롬프트 글�
 
 규칙:
 
-1. 주 provider의 이벤트만 발화한다 (선택제와 일관).
+1. 첫 번째로 선택한 provider의 이벤트만 발화한다. 나머지는 설정의 보조 알림 옵션을 켰을 때만.
 2. 중복 억제 키는 `(provider, window, severity)`. 같은 키는 해당 창이 리셋되기 전까지 재발화하지 않는다.
 3. 동시 표시는 최대 1개. 새 이벤트가 오면 기존 말풍선을 교체한다. 교체 우선순위는 §3의 한 줄 표면 규칙을 따른다.
 4. `BUBBLE_DISMISS_SEC` 후 자동 소멸. 클릭하면 즉시 소멸하고 패널을 연다.
@@ -459,54 +243,52 @@ knockout이라, 테마별로 흔들면 라이트 모드에서 프롬프트 글�
 ### 7.2 OS 알림 (v1.1 — 규칙만 선정의)
 
 - 대상: `SEV_RAISED(*, critical)`, `SEV_RAISED(*, exhausted)`, `auth_required` 진입만.
-- 중복 억제와 주 provider 한정 규칙은 말풍선과 동일.
+- 중복 억제와 첫 provider 한정 규칙은 말풍선과 동일.
 - 기본값 꺼짐. 설정에서 켠다.
 
 ## 8. 구현 상수
 
-모든 수치는 이름 있는 상수로 관리하고, 첫 릴리스에서는 사용자에게 노출하지 않는다.
+모든 수치는 이름 있는 상수로 관리하고 사용자에게 노출하지 않는다. 색은 `src/lib/styles/tokens.css`의 `--cb-*` 변수가 단일 원본이다(artifact 값을 옮김).
 
-| 상수 | 기본값 | 근거 |
+| 상수 | 값 | 위치 |
 | --- | --- | --- |
-| `SEV_WARN_PCT` | 70 | §1.3 |
-| `SEV_CRITICAL_PCT` | 90 | §1.3 |
-| `FRESH_MAX_AGE_MIN` | 20 | 폴링 15분 + 유예 5분 |
-| `SNAPSHOT_TTL_MIN` | 30 | 아키텍처의 30분 보존 정책 |
-| `BUBBLE_DISMISS_SEC` | 8 | §7.1 |
-| `DRAG_THRESHOLD_PX` | 4 | 클릭/드래그 판별 |
+| 경고/위험 경계 | 70 / 90 % 사용 | `state/usageModel.ts` `level` |
+| `FRESH_MAX_AGE_MIN` / `SNAPSHOT_TTL_MIN` | 20 / 30 분 | §2, 아키텍처 보존 정책 |
+| `BUBBLE_DISMISS_MS` | 8000 | `interaction/bubblePolicy.ts` |
+| `DRAG_THRESHOLD_PX` | 4 | `interaction/petPointer.ts` |
+| `DOUBLE_CLICK_MS` | 300 | `interaction/petPointer.ts` |
+| `RANDOM_WEIGHTS` | §4.5 | `motion/biteMotion.ts` |
+| `PICK_INTERVAL_MS` | 8000–20000 | `motion/biteMotion.ts` |
+| `IDLE_SLEEP_MS` | 5분 | `motion/biteMotion.ts` |
+| `WALK_SPEED_PX_PER_MS` | 0.065 | `motion/biteMotion.ts` |
+| `MIN_WALK_PX` | 8 | `motion/biteMotion.ts` |
+| `AUTO_OPEN_THRESHOLDS` / `AUTO_OPEN_MS` | 80·90 % / 6000 | `motion/biteMotion.ts` (D1) |
+| `PLACEMENT_MARGIN` | 8 px | `src-tauri/src/window/mod.rs` |
+| `FULL_SNAP_THRESHOLD_LOGICAL` | 24 px | `src-tauri/src/refresh/placement.rs` |
+| 트레이 문자열 상한 | title 8자, tooltip 64자 | `src-tauri/src/tray.rs` |
 
-## 9. MVP와 이후 버전 범위
+## 9. v2 범위
 
-### MVP (v1.0)
+### 포함
 
-- `idle` GIF 1종 렌더링 (에셋 계약 필수 항목 그대로)
-- 이중 축 분할 링 + 시스템 배지 오버레이
-- 시스템 상태 6종 + stale 데코레이터, §2 전환표 전부
-- 클릭 패널 (양 provider 탭, 게이지, 리셋 시각, 수동 새로고침)
-- 말풍선 (§7.1 규칙 전부)
-- 주 provider 선택, 드래그 + 위치 복원 (윈도 컨트롤러 담당)
+- provider 1~3개 선택·순서, Antigravity 모델 그룹 선택
+- Desktop style 3종, 공용 팝오버, 호스트 CPU/RAM/Disk
+- Bite 클립 11종과 홈 존 모션, 동작 줄이기
+- Minimal 트레이 미러, Settings Version 행의 업데이트
+- 말풍선(§7.1), OS 알림(§7.2, 기본 꺼짐)
 
-### v1.1+
+### 범위 밖
 
-- 무드별 GIF (`idle_warn`/`idle_critical`/`idle_exhausted`), `sleep`, `dragging` 에셋 지원
-- OS 알림 (§7.2)
-- 패널 사용량 히스토리 그래프
-- 보조 provider 이벤트 알림 옵션
-
-### 비목표 (이 계약의 범위 밖)
-
-- 데스크톱 배회 (펫은 고정 위치에서 애니메이션만)
-- 다중 펫 동시 실행
+- 펫 선택기와 여러 펫(D4), 데스크톱 전체 배회
+- 사용량 히스토리 화면(저장만 유지, IPC 없음)
 - CacheBite 클라우드 동기화, 계정 시스템
-- 토큰 집계 기반 사용량 추정 (provider 계산값만 신뢰 — 아키텍처 원칙)
+- 토큰 집계 기반 사용량 추정(provider 계산값만 신뢰)
 
 ## 10. 검증 기준
 
-이 계약이 구현되었다고 판정하는 최소 테스트 표면:
-
-- §1.3 심각도 함수: 경계값 (69/70, 89/90, 99/100) 단위 테스트
-- §2.2 전환표: 모든 (상태 × 이벤트) 셀에 대한 표 기반 단위 테스트
-- 스냅샷 나이 경계 (20분/30분)에서 fresh→stale→만료 전이 테스트
-- 말풍선 중복 억제: 같은 심각도 재진입 시 미발화, 리셋 후 재발화 테스트
-- GIF 폴백: 선언되지 않은 상태 키 요청 시 `idle` 재생 테스트
-- provider 독립성: 한쪽 `auth_required` 상태에서 다른 쪽 패널 탭 정상 표시 테스트
+- 모델: §1.3 경계값(69/70, 89/90), tightest·동률, 표면별 문구(데이터 없음 E2 포함) — `state/usageModel.test.ts`
+- 전환표: §2.2 모든 (상태 × 이벤트) 셀 — `state/domain.test.ts`
+- 모션: 클립 우선순위, 벽 쪽 걷기 제외, 최소 걷기 거리, 홈 존 — `motion/biteMotion.test.ts`
+- 배치: `place_toward_center`, `fit_keeping_anchor`, `snap_to_corner` — `src-tauri/src/window/tests.rs`
+- 렌더러 E2E(`tests/e2e/renderer.spec.ts`): 스타일 3종 × provider 1/2/3, Compact 카드 354 px, 오프라인 흐림, 첫 실행, Minimal 배지, 한국어 줄바꿈, 팝오버 5상태와 래칫 방지
+- 네이티브 E2E(`tests/e2e/native.spec.ts`): 오버레이 시작, 창별 권한 양방향, `fit_overlay`·`update_tray` 입력 검증, provider 1/2/3 캡슐·타일, Full·Minimal 크기, Settings 업데이트 상태, credential-free production 구성

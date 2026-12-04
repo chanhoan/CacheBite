@@ -1,0 +1,263 @@
+{
+  "id": "bite",
+  "displayName": "Bite",
+  "version": 1,
+  "defaultSize": {
+    "width": 128,
+    "height": 128
+  },
+  "animations": {
+    "idle": {
+      "type": "frames",
+      "frames": [
+        "frames/bite_00.png",
+        "frames/bite_01.png",
+        "frames/bite_02.png",
+        "frames/bite_03.png",
+        "frames/bite_04.png",
+        "frames/bite_05.png",
+        "frames/bite_05.png",
+        "frames/bite_04.png",
+        "frames/bite_03.png",
+        "frames/bite_02.png",
+        "frames/bite_01.png",
+        "frames/bite_00.png",
+        "frames/bite_06.png",
+        "frames/bite_07.png",
+        "frames/bite_08.png",
+        "frames/bite_09.png",
+        "frames/bite_10.png",
+        "frames/bite_10.png",
+        "frames/bite_09.png",
+        "frames/bite_08.png",
+        "frames/bite_07.png",
+        "frames/bite_06.png",
+        "frames/bite_11.png",
+        "frames/bite_11.png",
+        "frames/bite_00.png",
+        "frames/bite_00.png",
+        "frames/bite_00.png"
+      ],
+      "frameDurationMs": 83
+    },
+    "walk_left": {
+      "type": "frames",
+      "frames": [
+        "frames/bite_12.png",
+        "frames/bite_13.png",
+        "frames/bite_14.png",
+        "frames/bite_15.png",
+        "frames/bite_16.png",
+        "frames/bite_17.png",
+        "frames/bite_18.png",
+        "frames/bite_19.png"
+      ],
+      "frameDurationMs": 83
+    },
+    "walk_right": {
+      "type": "frames",
+      "frames": [
+        "frames/bite_20.png",
+        "frames/bite_21.png",
+        "frames/bite_22.png",
+        "frames/bite_23.png",
+        "frames/bite_24.png",
+        "frames/bite_25.png",
+        "frames/bite_26.png",
+        "frames/bite_27.png"
+      ],
+      "frameDurationMs": 83
+    },
+    "sit": {
+      "type": "frames",
+      "frames": [
+        "frames/bite_11.png",
+        "frames/bite_28.png",
+        "frames/bite_29.png",
+        "frames/bite_30.png",
+        "frames/bite_31.png",
+        "frames/bite_31.png",
+        "frames/bite_30.png",
+        "frames/bite_29.png",
+        "frames/bite_28.png",
+        "frames/bite_11.png",
+        "frames/bite_32.png",
+        "frames/bite_33.png",
+        "frames/bite_34.png",
+        "frames/bite_35.png",
+        "frames/bite_35.png",
+        "frames/bite_34.png",
+        "frames/bite_33.png",
+        "frames/bite_32.png"
+      ],
+      "frameDurationMs": 83
+    },
+    "sleep": {
+      "type": "frames",
+      "frames": [
+        "frames/bite_36.png",
+        "frames/bite_37.png",
+        "frames/bite_38.png",
+        "frames/bite_39.png",
+        "frames/bite_40.png",
+        "frames/bite_41.png",
+        "frames/bite_42.png",
+        "frames/bite_43.png",
+        "frames/bite_43.png",
+        "frames/bite_42.png",
+        "frames/bite_41.png",
+        "frames/bite_40.png",
+        "frames/bite_39.png",
+        "frames/bite_38.png",
+        "frames/bite_37.png",
+        "frames/bite_36.png",
+        "frames/bite_44.png",
+        "frames/bite_45.png",
+        "frames/bite_46.png",
+        "frames/bite_47.png",
+        "frames/bite_48.png",
+        "frames/bite_49.png",
+        "frames/bite_50.png",
+        "frames/bite_50.png",
+        "frames/bite_49.png",
+        "frames/bite_48.png",
+        "frames/bite_47.png",
+        "frames/bite_46.png",
+        "frames/bite_45.png",
+        "frames/bite_44.png"
+      ],
+      "frameDurationMs": 83
+    },
+    "click": {
+      "type": "frames",
+      "frames": [
+        "frames/bite_00.png",
+        "frames/bite_51.png",
+        "frames/bite_11.png",
+        "frames/bite_52.png",
+        "frames/bite_53.png",
+        "frames/bite_54.png",
+        "frames/bite_00.png",
+        "frames/bite_00.png"
+      ],
+      "frameDurationMs": 83
+    },
+    "drag": {
+      "type": "frames",
+      "frames": [
+        "frames/bite_53.png",
+        "frames/bite_55.png",
+        "frames/bite_56.png",
+        "frames/bite_57.png",
+        "frames/bite_56.png",
+        "frames/bite_55.png",
+        "frames/bite_58.png",
+        "frames/bite_59.png",
+        "frames/bite_60.png",
+        "frames/bite_61.png",
+        "frames/bite_60.png",
+        "frames/bite_59.png"
+      ],
+      "frameDurationMs": 83
+    },
+    "warn": {
+      "type": "frames",
+      "frames": [
+        "frames/bite_62.png",
+        "frames/bite_63.png",
+        "frames/bite_64.png",
+        "frames/bite_65.png",
+        "frames/bite_66.png",
+        "frames/bite_66.png",
+        "frames/bite_65.png",
+        "frames/bite_64.png",
+        "frames/bite_63.png",
+        "frames/bite_62.png",
+        "frames/bite_67.png",
+        "frames/bite_68.png",
+        "frames/bite_69.png",
+        "frames/bite_70.png",
+        "frames/bite_70.png",
+        "frames/bite_69.png",
+        "frames/bite_68.png",
+        "frames/bite_67.png"
+      ],
+      "frameDurationMs": 83
+    },
+    "critical": {
+      "type": "frames",
+      "frames": [
+        "frames/bite_71.png",
+        "frames/bite_72.png",
+        "frames/bite_73.png",
+        "frames/bite_74.png",
+        "frames/bite_73.png",
+        "frames/bite_72.png",
+        "frames/bite_75.png",
+        "frames/bite_76.png",
+        "frames/bite_77.png",
+        "frames/bite_78.png",
+        "frames/bite_77.png",
+        "frames/bite_76.png"
+      ],
+      "frameDurationMs": 83
+    },
+    "happy": {
+      "type": "frames",
+      "frames": [
+        "frames/bite_00.png",
+        "frames/bite_11.png",
+        "frames/bite_79.png",
+        "frames/bite_80.png",
+        "frames/bite_81.png",
+        "frames/bite_82.png",
+        "frames/bite_82.png",
+        "frames/bite_82.png",
+        "frames/bite_82.png",
+        "frames/bite_52.png",
+        "frames/bite_00.png"
+      ],
+      "frameDurationMs": 83
+    },
+    "nibble": {
+      "type": "frames",
+      "frames": [
+        "frames/bite_00.png",
+        "frames/bite_00.png",
+        "frames/bite_00.png",
+        "frames/bite_83.png",
+        "frames/bite_83.png",
+        "frames/bite_83.png",
+        "frames/bite_83.png",
+        "frames/bite_83.png",
+        "frames/bite_84.png",
+        "frames/bite_85.png",
+        "frames/bite_84.png",
+        "frames/bite_85.png",
+        "frames/bite_85.png",
+        "frames/bite_85.png",
+        "frames/bite_86.png",
+        "frames/bite_85.png",
+        "frames/bite_86.png",
+        "frames/bite_85.png",
+        "frames/bite_82.png",
+        "frames/bite_82.png",
+        "frames/bite_82.png",
+        "frames/bite_82.png",
+        "frames/bite_82.png",
+        "frames/bite_00.png",
+        "frames/bite_00.png",
+        "frames/bite_00.png"
+      ],
+      "frameDurationMs": 83
+    }
+  },
+  "states": {
+    "idle": "idle",
+    "idle_warn": "warn",
+    "idle_critical": "critical",
+    "idle_exhausted": "critical",
+    "sleep": "sleep",
+    "dragging": "drag"
+  }
+}

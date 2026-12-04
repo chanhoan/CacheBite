@@ -42,17 +42,35 @@ describe('pet manifest validation', () => {
   });
 
   it.each(bundledManifests)(
-    'accepts the generated %s package with all mood states',
+    'accepts the generated %s package with every clip and mood state',
     (id, candidate) => {
       const manifest = validatePetManifest(candidate);
 
       expect(manifest.id).toBe(id);
-      expect(Object.keys(manifest.states)).toEqual([
+      expect(Object.keys(manifest.states)).toEqual(
+        expect.arrayContaining([
+          'idle',
+          'idle_warn',
+          'idle_critical',
+          'idle_exhausted',
+        ]),
+      );
+      // Bite plays its clips by name (States & motion artboard).
+      for (const clip of [
         'idle',
-        'idle_warn',
-        'idle_critical',
-        'idle_exhausted',
-      ]);
+        'walk_left',
+        'walk_right',
+        'sit',
+        'sleep',
+        'click',
+        'drag',
+        'warn',
+        'critical',
+        'happy',
+        'nibble',
+      ]) {
+        expect(manifest.animations[clip]?.type).toBe('frames');
+      }
     },
   );
 
