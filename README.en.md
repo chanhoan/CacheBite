@@ -1,11 +1,12 @@
 <p align="center">
-  <img src="docs/assets/logo.png" alt="CacheBite logo" width="160" />
+  <img src="docs/assets/logo.png" alt="Bite, the CacheBite mascot" width="160" />
 </p>
 
 <h1 align="center">CacheBite</h1>
 
 <p align="center">
-  A small desktop pet for Claude and Codex usage, with local-only credentials and a beta release cadence.
+  <b>Bite</b> is a tiny desktop pet that shows your Claude · Codex · Antigravity usage and this PC's CPU/RAM/Disk at a glance.<br />
+  Credentials stay local. CacheBite is currently in beta.
 </p>
 
 <p align="center">
@@ -19,152 +20,160 @@
   <img alt="macOS" src="https://img.shields.io/badge/platform-macOS-lightgrey" />
   <img alt="Linux" src="https://img.shields.io/badge/platform-Linux-yellow" />
   <img alt="Tauri 2" src="https://img.shields.io/badge/runtime-Tauri%202-24C8DB" />
-  <img alt="Docs language" src="https://img.shields.io/badge/docs-English%20%2B%20Korean-111827" />
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick Start</a> ·
+  <a href="#quick-start">Quick start</a> ·
   <a href="#using-cachebite">Using CacheBite</a> ·
-  <a href="#how-it-works">How It Works</a> ·
+  <a href="#desktop-styles">Desktop styles</a> ·
   <a href="#features">Features</a> ·
   <a href="#updates">Updates</a> ·
   <a href="#privacy">Privacy</a> ·
-  <a href="#beta-status-and-limits">Beta Status</a> ·
-  <a href="#release-engineering">Release Engineering</a>
+  <a href="#beta-status-and-limitations">Beta status</a>
 </p>
 
 <p align="center">
   <img
     src="docs/assets/screenshots/hero.png"
-    alt="CacheBite desktop pet overlay beside the opened usage panel"
+    alt="The Compact capsule, the Full widget, and the usage panel with three providers and CPU/RAM/Disk"
     width="960"
   />
 </p>
 
 ---
 
-## Quick Start
+## Quick start
 
-> **Unsigned beta warning:** CacheBite builds are not code-signed yet. Windows will show SmartScreen warnings, macOS Gatekeeper will block the unsigned DMG until you clear quarantine, and Linux uses an AppImage that needs WebKitGTK 4.1 on the host.
+> **Unsigned beta:** CacheBite builds carry no platform code signature. Windows shows a SmartScreen warning, and macOS Gatekeeper blocks the DMG until you clear its quarantine attribute. Linux uses an AppImage and needs WebKitGTK 4.1 on the system.
 
 Download the latest beta from [GitHub Releases](https://github.com/chanhoan/CacheBite/releases).
 
-| Platform | Artifact                          | Note                                                                      |
-| -------- | --------------------------------- | ------------------------------------------------------------------------- |
-| Windows  | MSI and NSIS installers           | Install over the previous beta when you upgrade.                          |
-| macOS    | Unsigned universal validation DMG | One file for Apple Silicon and Intel, validation-only, not notarized yet. |
-| Linux    | AppImage                          | Requires WebKitGTK 4.1 and related desktop prerequisites.                 |
+| Platform | Installer               | Notes                                                    |
+| -------- | ----------------------- | -------------------------------------------------------- |
+| Windows  | MSI and NSIS installers | Install over your existing version to upgrade.           |
+| macOS    | Unsigned Universal DMG  | One file for Apple Silicon and Intel. Not notarized.     |
+| Linux    | AppImage                | Needs WebKitGTK 4.1 and the usual desktop prerequisites. |
 
-Verify downloads against `SHA256SUMS.txt` before installing. Platform-specific install steps and beta reporting rules live in [docs/beta-testing.md](docs/beta-testing.md).
+Before installing, check the download against `SHA256SUMS.txt`. Per-platform install steps and how to report beta issues are in [docs/beta-testing.md](docs/beta-testing.md).
 
-Downloading by hand is normally a one-time step. From `v0.1.0-beta.4` onward CacheBite offers newer releases inside the app — see [Updates](#updates). Builds up to and including `v0.1.0-beta.3` predate the updater and cannot update themselves, so install a newer build by hand once.
+If you already run `v0.1.0-beta.4` or later, you can update from inside the app. See [Updates](#updates).
 
 ### Before first launch
 
-- Claude needs Claude Code signed in on this machine.
-- Codex needs the `codex` CLI on your `PATH` and signed in.
-- One provider alone is fine. If only one provider is signed in, CacheBite will still show the other as unavailable instead of pretending it has data.
+- **Claude**: Claude Code must be signed in on this machine.
+- **Codex**: the `codex` CLI must be on your `PATH` and signed in.
+- **Antigravity**: the `agy` CLI must be on your `PATH` and signed in **with a Google account**. An API-key sign-in has no subscription quota, so it shows as unavailable.
+- You don't need all three. Turn on only the providers you use. A provider that isn't signed in shows its state (for example `Claude · Sign in needed`) instead of pretending to have data.
 
 ---
 
 ## Using CacheBite
 
-1. Install and launch CacheBite.
-2. A small pet appears on your desktop. Drag it anywhere. The position is saved per display.
-3. Double-click the pet, or press Enter while it has focus, to show or hide the usage panel. A single click does not open it.
-4. Right-click the pet for a menu with `Show usage panel` or `Hide usage panel`, `Hide pet`, and `Quit CacheBite`.
-5. The panel shows every connected provider side by side. Each column carries a session bar and a weekly bar. For the currently supported providers, the session bar is surfaced as a 5-hour window.
-6. If only one provider is connected, only that column is shown — there is nothing to switch between.
-7. Click `Refresh now` to refresh every provider on screen, or the named button such as `Set Codex as primary` to choose the provider whose usage drives the pet ring and status.
-8. Open `Settings` to change appearance, primary provider, pet, bubbles, notifications, secondary provider notifications, and start at login.
+1. Launch CacheBite and Bite appears on your desktop. Drag it anywhere; the position is remembered per display.
+2. **Click** Bite once to open the usage panel. **Double-click** to open or close it. The panel opens beside Bite, toward the centre of the screen.
+3. Right-click Bite for `Show usage panel` / `Hide usage panel`, `Hide pet`, and `Quit CacheBite`.
+4. The panel shows each selected provider's 5-hour and weekly usage with time to reset, then CPU, RAM, Disk and per-volume usage. `Refresh now` updates right away.
+5. In `Settings` you can change:
+   - **Desktop style**: Minimal / Compact / Full
+   - **Providers**: turn on up to three of Claude, Codex and Antigravity, and reorder them by dragging (or `Alt + ↑ ↓`). The first one is the main limit. For Antigravity, pick the model group to show under `Model group`.
+   - **Display**: `Show usage as` (Remaining / Used), `Appearance` (Auto / Light / Dark)
+   - **Alerts**: notifications, and whether to include other providers
+   - **Bite**: `Let Bite wander`, speech bubbles
+   - **General**: open at login
 
-Use `Ctrl+Shift+H` on Windows and Linux, or `Cmd+Shift+H` on macOS, to hide or show the pet globally. Hiding the pet also closes the usage panel. The shortcut is fixed rather than user-configurable; if another application already owns it, CacheBite reports the conflict in Settings and keeps running.
+<p align="center">
+  <img src="docs/assets/screenshots/panel.png" alt="Usage panel: three providers plus CPU, RAM and Disk" width="320" />
+  &nbsp;&nbsp;
+  <img src="docs/assets/screenshots/settings.png" alt="Settings: desktop style, provider selection and order, display" width="320" />
+</p>
 
-Three pets ship with the app — Tabby, Corgi, and Momo. The pet you pick is independent from the primary provider. Changing one does not change the other.
+Press `Ctrl+Shift+H` on Windows and Linux, or `Cmd+Shift+H` on macOS, to hide or show Bite from anywhere. Hiding Bite also closes the panel. The shortcut is fixed. If another app already holds it, Settings shows the conflict and CacheBite keeps running.
 
-The ring's two arcs represent the session window and the weekly window. The pet's mood follows the primary provider's usage, so the desktop state tracks the provider you care about most.
-
-UI states shown in the app:
-
-- `Fresh` means the snapshot is current.
-- `Stale` means the data is still shown, but it is past the fresh window.
-- If a provider is signed out or unavailable, CacheBite shows that state instead of pretending it has usage data.
-- A dot beside `Settings` in the panel footer means a newer release is waiting.
-- On Windows, CacheBite hides the pet and panel while another application is fullscreen. Leaving fullscreen restores the pet unless you explicitly hid it with the global shortcut. Other platforms report fullscreen detection as unavailable instead of pretending it works.
+Colour always follows the share **used**; the number follows `Show usage as`. A limit turns orange at 70 % used and red at 90 %. Bite's expression follows the tightest limit among the selected providers, and Bite sleeps while no provider has data.
 
 ---
 
-## How It Works
+## Desktop styles
 
-1. CacheBite collects provider usage locally on your machine.
-2. Rust normalizes the provider-specific responses into a shared usage model.
-3. The Svelte renderer displays the pet, ring, panel, and settings from that normalized state.
-4. Speech bubbles and notifications are driven from local usage transitions, not from a remote CacheBite service.
+| Compact                                                                                            | Full                                                                                                                     | Minimal                                                                                                                            |
+| -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| <img src="docs/assets/screenshots/compact.png" alt="Compact: a capsule beside Bite" width="260" /> | <img src="docs/assets/screenshots/full.png" alt="Full: per-provider bars plus CPU/RAM/Disk in one widget" width="260" /> | <img src="docs/assets/screenshots/minimal.png" alt="Minimal: Bite with a small number badge" width="180" />                        |
+| Shows the tightest limit in a capsule; hover to open the panel.                                    | Shows every selected provider's 5-hour and weekly bars plus CPU/RAM/Disk in one widget. Snaps to a screen corner.        | Leaves only Bite and a small badge. The number is also mirrored to the tray (the menu-bar title on macOS, the tooltip on Windows). |
+
+The number of selected providers (1, 2 or 3) sets the dots in Compact, the bar columns in Full, and the cards in the panel.
+
+---
+
+## How it works
+
+1. CacheBite collects each provider's usage locally. Every provider refreshes on its own 15-minute cycle, so one failing provider never stalls the others.
+2. The Rust core normalizes each provider's response into one usage model and samples CPU, RAM and Disk itself.
+3. The Svelte renderer receives only that normalized state and draws Bite, the capsule or widget, the panel and Settings.
+4. Speech bubbles and notifications react to usage changes detected locally, not to any remote service.
 
 ---
 
 ## Features
 
-| Area                 | What CacheBite does                                                                                 |
-| -------------------- | --------------------------------------------------------------------------------------------------- |
-| Desktop pet          | Keeps a movable pet on screen and remembers its position per display.                               |
-| Usage view           | Toggles a Claude and Codex tabbed panel with session and weekly windows.                            |
-| Ring state           | Uses the primary provider to drive the pet's mood and ring state.                                   |
-| Pet menu             | Opens a right-click menu on the pet to toggle the panel, hide the pet, or quit.                     |
-| Global visibility    | Hides or shows the pet with `Ctrl/Cmd+Shift+H`; hiding it also closes the panel.                    |
-| Presentation privacy | Hides the pet and panel when a foreground application is fullscreen on Windows.                     |
-| In-app updates       | Checks GitHub Releases for a newer signed build and installs it from Settings when you ask it to.   |
-| Settings             | Lets you switch appearance, provider focus, pet choice, bubbles, notifications, and start at login. |
+| Area               | What CacheBite does                                                                                                                        |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Multiple providers | Pick up to three of Claude, Codex and Antigravity and show them in your order. Antigravity lets you choose a model group.                  |
+| Host resources     | Shows this PC's CPU, RAM and Disk usage on the desktop and in the panel, with per-volume usage in the panel.                               |
+| Desktop styles     | Minimal, Compact and Full, with Light/Dark/Auto appearance.                                                                                |
+| Usage panel        | Per-provider 5-hour and weekly usage, time to reset, and refresh on demand.                                                                |
+| Bite               | Changes expression with your usage, wanders the screen if you let it, and reacts to clicks and drags.                                      |
+| Tray               | In the Minimal style, the tray icon carries the number.                                                                                    |
+| Global shortcut    | `Ctrl/Cmd+Shift+H` hides or shows Bite.                                                                                                    |
+| Presentation guard | On Windows, hides Bite and the panel while another app is fullscreen. If you hid Bite yourself, leaving fullscreen does not bring it back. |
+| In-app updates     | Checks GitHub Releases for signed update files and installs and restarts when you ask.                                                     |
 
 ---
 
 ## Updates
 
-CacheBite reads the update manifest published on GitHub Releases and offers a newer signed build inside the app.
+CacheBite reads the update manifest published on GitHub Releases and tells you inside the app when a new build with a valid updater signature is available.
 
-- Checks are automatic: roughly 30 seconds after launch, once an hour in the background, and when the usage panel is revealed, at most once every 15 minutes. There is nothing to poll by hand.
-- When a newer build is published, a dot appears beside `Settings` in the panel footer, and `Settings` shows `Update available` with an `Install and restart` button.
-- Installing downloads the artifact for your platform, verifies its signature, installs it over the current build, and restarts CacheBite. Settings, history, and installed pets are kept.
-- If any step fails, CacheBite says so in Settings and the build you are running is left untouched. You can always install the release by hand instead.
-- The channel follows the build you are running. A pre-release build such as `0.1.0-beta.5` sees beta releases; a release build only ever sees stable ones. The channel is derived from the running version rather than stored, so there is no beta opt-in to get stuck in.
-- In-app installation is verified on Windows. macOS and Linux artifacts are published and signed and CacheBite will attempt the install, but replacing an unsigned macOS bundle and rewriting a running AppImage are not confirmed on real hardware yet.
+- It checks automatically about 30 seconds after launch, every hour in the background, and when you open the panel (at most once every 15 minutes).
+- The `Version` row at the bottom of `Settings` shows the status. When a build is waiting, click `Update available — <version>` and then `Install and restart`.
+- Installing downloads the file for your platform, verifies its signature, installs over the current build and restarts. Settings and history are kept. If anything fails, you only see an error and the running build stays as it is.
+- The channel comes from the running version. A pre-release such as `0.2.0-beta.1` checks beta releases; a stable build checks stable releases only.
+- In-app installation is verified on Windows. macOS and Linux files are published and signed too, but replacing the app on real hardware is not verified yet.
 
-The renderer never talks to the updater directly. Checking, downloading, signature verification, and installation all live in the Rust core, and the panel only receives the resulting status.
+The renderer never talks to the updater. Checking, downloading, signature verification and installation all run in the Rust core.
 
 ---
 
 ## Privacy
 
-> CacheBite keeps provider credentials local. Nothing is sent through a CacheBite server, and the renderer only receives normalized state.
+> CacheBite keeps provider credentials local. Nothing passes through a CacheBite server, and the renderer receives only normalized state.
 
-- There is no CacheBite cloud service.
-- Credential access, collection, refresh scheduling, and persistence live in the Rust core.
-- The Svelte renderer only receives normalized state.
-- CacheBite does not read browser cookies.
-- Provider raw responses, account identifiers, and credential paths do not belong in logs or screenshots.
-- Credential files are handled read-only.
-
----
-
-## Beta Status and Limits
-
-- The beta is still unsigned. Update artifacts carry an updater signature, which is not the same thing as platform code signing.
-- Release publishing still needs a manual step.
-- In-app updates are verified on Windows. macOS and Linux receive signed artifacts, but the install path there is unverified.
-- Builds up to and including `v0.1.0-beta.3` cannot update themselves and have to be replaced by hand once.
-- Fullscreen detection currently works on Windows only. macOS and Linux expose the limitation in Settings.
-- The global hide/show shortcut is fixed. If the operating system or another application owns it, CacheBite reports it as unavailable.
-- When only one provider is signed in, the other provider remains unavailable.
+- CacheBite runs no cloud service.
+- Credential access, usage collection, refresh scheduling and storage run in the Rust core.
+- Codex and Antigravity usage comes from running each provider's official CLI (`codex`, `agy`) locally.
+- CacheBite does not read browser cookies, treats credential files as read-only, and does not estimate quota from token counts.
+- Raw provider responses, account identifiers and credential paths never appear in logs or on screen.
+- CPU, RAM and Disk figures are read and shown on this machine only.
 
 ---
 
-## Release Engineering
+## Beta status and limitations
 
-- Tag pushes create a draft GitHub release with the platform installers, their checksums, and the signed updater artifacts attached.
-- Publishing the release stays a manual step. A draft advertises nothing to the updater.
-- Publishing regenerates the channel manifests attached to the `updater` release. Every published release refreshes `beta.json`, so a beta tester is still offered the stable build that supersedes their pre-release; only a non-pre-release version refreshes `stable.json`.
-- macOS ships a single universal DMG rather than one build per architecture.
-- A signed and notarized macOS build is only produced through the protected `production-macos-signing` workflow input.
+- Builds carry no platform code signature. Update files carry an updater signature, which is not the same as platform code signing.
+- In-app updates are verified on Windows only.
+- Fullscreen detection is Windows-only. macOS and Linux show it as unavailable in Settings.
+- On Linux, Tauri delivers no tray clicks, so only the tray menu (Show / hide usage, Quit) works. Without an indicator host, no tray appears.
+- Antigravity usage needs a Google sign-in. If the `agy` CLI changes its output format, Antigravity may show an error until CacheBite is updated.
+- The hide/show shortcut is fixed. If another app already holds it, CacheBite reports it as unavailable.
+- From v2 the bundled pet is Bite alone. Earlier Tabby, Corgi and Momo packages are moved to `retired-pets/`, never deleted.
+
+---
+
+## Release engineering
+
+- Pushing a tag creates a draft GitHub release with per-platform installers, checksums and signed update files.
+- Publishing a release is manual. While a release is a draft, the updater does not offer it.
+- Publishing regenerates the channel manifests. Every published release updates `beta.json`; `stable.json` changes only when a non-pre-release version is published.
+- macOS ships as one Universal DMG.
 
 ---
 
