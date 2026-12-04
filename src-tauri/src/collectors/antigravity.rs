@@ -181,11 +181,44 @@ pub fn parse_usage(
         .and_then(|command| command.data)
         .ok_or(CollectorError::Parse)?
         .groups;
-    let group = selected
-        .and_then(|name| groups.iter().find(|group| group.name == name))
-        .or_else(|| groups.first())
-        .ok_or(CollectorError::NoQuota)?;
+    // The saved group when it still has quota; otherwise the first group that
+    // does, so a quota-less or vanished group never hides the usable ones (and
+    // their names) behind `NoQuota`. The snapshot names the group it sampled.
+    let preferred = selected.and_then(|name| groups.iter().find(|group| group.name == name));
+    let mut sampled = None;
+    for group in preferred.into_iter().chain(groups.iter()) {
+        let (session, weekly) = group_windows(group)?;
+        if session.is_some() || weekly.is_some() {
+            sampled = Some((group.name.clone(), session, weekly));
+            break;
+        }
+    }
+    let (sampled_group, session, weekly) = sampled.ok_or(CollectorError::NoQuota)?;
+    let groups = groups
+        .into_iter()
+        .map(|group| group.name)
+        .filter(|name| is_valid_group_name(name))
+        .take(MAX_PROVIDER_GROUPS)
+        .collect();
 
+    Ok(ProviderUsageSnapshot {
+        provider: Provider::Antigravity,
+        plan_type: None,
+        session,
+        weekly,
+        captured_at: now,
+        source: Source::CliRpc,
+        is_cached: false,
+        revision: 0,
+        groups: Some(groups),
+        group: is_valid_group_name(&sampled_group).then_some(sampled_group),
+    })
+}
+
+/// The 5-hour and weekly windows of one model group, either possibly absent.
+fn group_windows(
+    group: &UsageGroup,
+) -> Result<(Option<UsageWindow>, Option<UsageWindow>), CollectorError> {
     let (mut session, mut weekly) = (None, None);
     for bucket in group.buckets.iter().filter(|bucket| !bucket.disabled) {
         let Some(remaining) = bucket.remaining_fraction else {
@@ -210,27 +243,7 @@ pub fn parse_usage(
                 .map_err(|_| CollectorError::Parse)?,
         );
     }
-    if session.is_none() && weekly.is_none() {
-        return Err(CollectorError::NoQuota);
-    }
-    let groups = groups
-        .into_iter()
-        .map(|group| group.name)
-        .filter(|name| is_valid_group_name(name))
-        .take(MAX_PROVIDER_GROUPS)
-        .collect();
-
-    Ok(ProviderUsageSnapshot {
-        provider: Provider::Antigravity,
-        plan_type: None,
-        session,
-        weekly,
-        captured_at: now,
-        source: Source::CliRpc,
-        is_cached: false,
-        revision: 0,
-        groups: Some(groups),
-    })
+    Ok((session, weekly))
 }
 
 #[cfg(test)]
@@ -294,6 +307,42 @@ mod tests {
     #[test]
     fn falls_back_to_the_first_group_for_an_unknown_name() {
         assert_eq!(parse_fixture(Some("Unknown group")), parse_fixture(None));
+    }
+
+    #[test]
+    fn names_the_group_it_sampled_not_the_saved_one() {
+        // The saved group vanished: the label must follow the numbers.
+        assert_eq!(
+            parse_fixture(Some("Unknown group")).group.as_deref(),
+            Some("Gemini Models")
+        );
+        assert_eq!(
+            parse_fixture(Some("Claude and GPT models"))
+                .group
+                .as_deref(),
+            Some("Claude and GPT models")
+        );
+    }
+
+    #[test]
+    fn skips_a_quota_less_group_and_keeps_every_choice() {
+        let output = json!({"status": "SUCCESS", "command": {"data": {"groups": [
+            {"name": "Empty", "buckets": [{"window": "5h", "disabled": true, "remaining_fraction": 1}]},
+            {"name": "Usable", "buckets": [{"window": "weekly", "remaining_fraction": 0.25}]}
+        ]}}})
+        .to_string();
+        for selected in [None, Some("Empty")] {
+            let snapshot = parse_usage(
+                output.as_bytes(),
+                true,
+                selected,
+                OffsetDateTime::UNIX_EPOCH,
+            )
+            .unwrap();
+            assert_eq!(snapshot.group.as_deref(), Some("Usable"));
+            assert!((snapshot.weekly.unwrap().used_percent - 75.0).abs() < 0.001);
+            assert_eq!(snapshot.groups.unwrap(), ["Empty", "Usable"]);
+        }
     }
 
     #[test]

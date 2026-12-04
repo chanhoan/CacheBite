@@ -192,6 +192,7 @@ pub fn parse_usage(
         is_cached: false,
         revision: 0,
         groups: None,
+        group: None,
     })
 }
 

@@ -29,7 +29,6 @@
     updateLine,
     updateInstallable,
     onChange,
-    onGroupChange,
     onBack,
     onQuit,
     onInstallUpdate,
@@ -47,8 +46,12 @@
     version: string;
     updateLine: string;
     updateInstallable: boolean;
-    onChange: (next: AppSettings) => void;
-    onGroupChange: (next: AppSettings) => void;
+    /**
+     * Only the fields that changed: the save queue applies each patch to the
+     * settings committed before it, so a rapid second change cannot restore a
+     * field the first one changed.
+     */
+    onChange: (patch: Partial<AppSettings>) => void;
     onBack: () => void;
     onQuit: () => void;
     onInstallUpdate: () => void;
@@ -72,8 +75,7 @@
   ]);
   const antigravityOn = $derived(selected.includes('antigravity'));
 
-  const update = (patch: Partial<AppSettings>) =>
-    onChange({ ...settings, ...patch });
+  const update = (patch: Partial<AppSettings>) => onChange(patch);
 
   const toggleProvider = (provider: Provider, on: boolean) => {
     if (on) {
@@ -113,7 +115,8 @@
   const chooseGroup = (group: string) => {
     choosingGroup = false;
     if (group === settings.antigravityGroup) return;
-    onGroupChange({ ...settings, antigravityGroup: group });
+    // The native side re-reads Antigravity once when its group changes.
+    update({ antigravityGroup: group });
   };
 </script>
 

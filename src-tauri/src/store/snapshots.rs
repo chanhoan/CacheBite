@@ -216,15 +216,20 @@ fn validate_store(store: &SnapshotStore) -> io::Result<()> {
 }
 
 fn validate_record(record: &ProviderRecord) -> io::Result<()> {
-    if record
+    let invalid_groups = record
         .latest
         .as_ref()
         .and_then(|snapshot| snapshot.groups.as_ref())
         .is_some_and(|groups| {
             groups.len() > MAX_PROVIDER_GROUPS
                 || groups.iter().any(|name| !is_valid_group_name(name))
-        })
-    {
+        });
+    let invalid_group = record
+        .latest
+        .as_ref()
+        .and_then(|snapshot| snapshot.group.as_deref())
+        .is_some_and(|name| !is_valid_group_name(name));
+    if invalid_groups || invalid_group {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "snapshot groups invalid",
@@ -306,6 +311,7 @@ fn validate_json_schema(value: &serde_json::Value, legacy: bool) -> io::Result<(
                         "is_cached",
                         "revision",
                         "groups",
+                        "group",
                     ],
                 )?;
                 for window in ["session", "weekly"] {

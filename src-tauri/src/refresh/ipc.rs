@@ -612,12 +612,14 @@ pub fn resize_panel(
     window: tauri::WebviewWindow,
     app: AppHandle,
     gate: State<'_, PanelLayoutGate>,
+    anchor: State<'_, PanelAnchor>,
     height: f64,
 ) -> Result<(), IpcError> {
     authorize(&window, NativeCommand::ResizePanel)?;
     if !height.is_finite() || height <= 0.0 {
         return Err(IpcError::InvalidPanelSize);
     }
+    anchor.set_panel_height(height.ceil());
     let panel = app
         .get_webview_window("panel")
         .ok_or(IpcError::PanelUnavailable)?;

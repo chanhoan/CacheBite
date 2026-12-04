@@ -192,7 +192,11 @@ export function buildRows(
       dot: PROVIDER_DOT[provider],
       meta:
         provider === 'antigravity'
-          ? (antigravityGroup ?? snapshot?.groups?.[0] ?? null)
+          ? // The sampled group, which can differ from the saved one.
+            (snapshot?.group ??
+            antigravityGroup ??
+            snapshot?.groups?.[0] ??
+            null)
           : (snapshot?.planType ?? null),
       status,
       meters,
@@ -265,6 +269,7 @@ export interface CapsuleCopy {
 const SHORT_STATE: Partial<Record<RowStatus, string>> = {
   auth: 'Sign in needed',
   no_quota: 'No quota for this sign-in',
+  not_installed: 'Not installed',
   offline: 'Offline',
   error: 'Could not fetch usage',
 };

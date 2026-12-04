@@ -573,11 +573,38 @@ pub fn fit_keeping_anchor(
     work_area: Rect,
     margin: f64,
 ) -> Placement {
+    fit_overlay_rect(window, previous, next, size, work_area, margin, false)
+}
+
+/// Like [`fit_keeping_anchor`], for the renderer's re-layout after the sides
+/// flipped (Bite dropped past the screen midpoint). The window size is often
+/// unchanged, yet Bite moved to the capsule's other side, so the origin always
+/// follows: unlike a walk, this move is the layout's, not Bite's.
+pub fn relayout_keeping_anchor(
+    window: Rect,
+    previous: Option<Rect>,
+    next: Rect,
+    size: Size,
+    work_area: Rect,
+    margin: f64,
+) -> Placement {
+    fit_overlay_rect(window, previous, next, size, work_area, margin, true)
+}
+
+fn fit_overlay_rect(
+    window: Rect,
+    previous: Option<Rect>,
+    next: Rect,
+    size: Size,
+    work_area: Rect,
+    margin: f64,
+    relayout: bool,
+) -> Placement {
     let inner = inset(work_area, margin);
     let resized =
         (size.width - window.width).abs() >= 1.0 || (size.height - window.height).abs() >= 1.0;
     let (x, y) = match previous {
-        Some(previous) if resized => (
+        Some(previous) if resized || relayout => (
             window.x + previous.x - next.x,
             window.y + previous.y - next.y,
         ),

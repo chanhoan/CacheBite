@@ -163,6 +163,12 @@ export interface AppGateway {
   listenPositionMoved(
     next: (position: AppSettings['logicalPosition']) => void,
     onSaveFailure?: (failure: 'position_save_failed') => void,
+    /**
+     * Whether a move is the user's. Layout moves (the Compact card growing
+     * upward shifts the window to hold Bite still) are not saved, or quitting
+     * with the card open would reopen the collapsed overlay out of place.
+     */
+    isUserMove?: () => boolean,
   ): Promise<() => void>;
   /** Authorized for the `overlay` window only (`window::command_allowed`). */
   togglePanel(): Promise<PanelVisibility>;
@@ -179,6 +185,8 @@ export interface AppGateway {
   fitOverlay(
     size: { readonly width: number; readonly height: number },
     bite: LogicalRect,
+    /** Re-layout after the sides flipped: keep Bite put even at the same size. */
+    relayout?: boolean,
   ): Promise<OverlayPlacement>;
   /** Mirrors the tightest limit into the tray. Overlay only. */
   updateTray(status: TrayStatus): Promise<void>;
@@ -299,7 +307,7 @@ export const tauriGateway: AppGateway = {
   },
   refreshProvider: (provider) => invokeNative('refresh_provider', { provider }),
   startDragging: () => getCurrentWindow().startDragging(),
-  async listenPositionMoved(next, onSaveFailure) {
+  async listenPositionMoved(next, onSaveFailure, isUserMove = () => true) {
     const appWindow = getCurrentWindow();
     let pendingPosition: AppSettings['logicalPosition'] | null = null;
     let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -314,6 +322,7 @@ export const tauriGateway: AppGateway = {
       );
     };
     const unlisten = await appWindow.onMoved(async ({ payload }) => {
+      if (!isUserMove()) return;
       const move = ++latestMove;
       const scaleFactor = await appWindow.scaleFactor();
       if (disposed || move !== latestMove) return;
@@ -352,11 +361,12 @@ export const tauriGateway: AppGateway = {
   async openPanel() {
     await invokeNative('open_panel');
   },
-  fitOverlay: (size, bite) =>
+  fitOverlay: (size, bite, relayout = false) =>
     invokeNative('fit_overlay', {
       width: size.width,
       height: size.height,
       bite,
+      relayout,
     }),
   updateTray: (status) => invokeNative('update_tray', { ...status }),
   showPetMenu: () => invokeNative('show_pet_menu'),

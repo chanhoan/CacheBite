@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, untrack, type Snippet } from 'svelte';
+  import { onDestroy, tick, untrack, type Snippet } from 'svelte';
   import BiteSprite from './BiteSprite.svelte';
   import CompactIsland from './CompactIsland.svelte';
   import FullShelf from './FullShelf.svelte';
@@ -97,6 +97,7 @@
     fit: (
       size: { width: number; height: number },
       bite: LogicalRect,
+      relayout?: boolean,
     ) => Promise<OverlayPlacement>;
     onTray: (status: TrayStatus) => void;
   } = $props();
@@ -346,7 +347,7 @@
     if (clip === 'sleep' && mood !== 'sleep' && !dragging) play('idle');
   }
 
-  function reportFit() {
+  function reportFit(relayout = false) {
     if (!root || !biteEl || dragging) return;
     const box = root.getBoundingClientRect();
     const biteBox = biteEl.getBoundingClientRect();
@@ -359,13 +360,21 @@
         width: Math.max(1, biteBox.width),
         height: Math.max(1, biteBox.height),
       },
+      relayout,
     )
-      .then((next) => {
+      .then(async (next) => {
         if (
-          next.horizontal !== placement.horizontal ||
-          next.vertical !== placement.vertical
+          next.horizontal === placement.horizontal &&
+          next.vertical === placement.vertical
         )
-          placement = next;
+          return;
+        placement = next;
+        if (relayout) return;
+        // The flipped layout moves Bite inside a window that may keep its
+        // size, so no resize fires: measure again and let the native side
+        // keep Bite (and the popover anchor) where it was dropped.
+        await tick();
+        reportFit(true);
       })
       .catch(() => undefined);
   }
@@ -619,6 +628,10 @@
 <style>
   .stage {
     display: inline-flex;
+    /* Inline-level boxes sit on the text baseline, leaving descender space
+       below. `fit_overlay` sizes the window from this box alone, so that gap
+       would overflow the window and show scrollbars in the overlay. */
+    vertical-align: top;
     flex-direction: column;
     align-items: flex-start;
     gap: 6px;

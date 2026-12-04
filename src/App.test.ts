@@ -496,6 +496,28 @@ describe('overlay window', () => {
     expect(document.querySelector('.island.lifted')).not.toBeNull();
   });
 
+  it('saves window moves only while the user drags, plus a short settle', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { gateway } = fixture();
+    renderApp(gateway);
+    const target = await bite();
+    await waitFor(() => expect(gateway.listenPositionMoved).toHaveBeenCalled());
+    const isUserMove = vi.mocked(gateway.listenPositionMoved).mock
+      .calls[0]?.[2] as () => boolean;
+    // A layout move, e.g. the Compact card growing upward.
+    expect(isUserMove()).toBe(false);
+
+    await fireEvent(target, pointerEvent('pointerdown', 10, 10));
+    await fireEvent(target, pointerEvent('pointermove', 30, 10));
+    expect(isUserMove()).toBe(true);
+
+    await fireEvent(window, new Event('blur'));
+    expect(isUserMove()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1_001);
+    expect(isUserMove()).toBe(false);
+    vi.useRealTimers();
+  });
+
   it('releases the drag when the OS swallows pointerup, on blur, or on the next press', async () => {
     const { gateway } = fixture();
     renderApp(gateway);
@@ -572,6 +594,7 @@ describe('overlay window', () => {
       expect(gateway.fitOverlay).toHaveBeenCalledWith(
         { width: 300, height: 52 },
         expect.objectContaining({ width: expect.any(Number) }),
+        false,
       ),
     );
     // The content grew left, so Bite now stands on the capsule's right.
@@ -580,6 +603,18 @@ describe('overlay window', () => {
         (document.querySelector('.island') as HTMLElement).style.flexDirection,
       ).toBe('row-reverse'),
     );
+    // Same window size, Bite on the other side: measured again so the native
+    // side keeps Bite where it was dropped. Only once — no ping-pong.
+    await waitFor(() =>
+      expect(gateway.fitOverlay).toHaveBeenLastCalledWith(
+        { width: 300, height: 52 },
+        expect.any(Object),
+        true,
+      ),
+    );
+    expect(
+      vi.mocked(gateway.fitOverlay).mock.calls.filter((call) => call[2]),
+    ).toHaveLength(1);
   });
 
   it('shows a diagnostic for an invalid pet package and still renders usage', async () => {
@@ -981,7 +1016,7 @@ describe('settings', () => {
     );
   });
 
-  it('chooses an Antigravity model group and re-reads usage once', async () => {
+  it('saves the chosen Antigravity group and leaves the re-read to the native side', async () => {
     asPanel();
     const { gateway } = fixture({
       selectedProviders: ['claude', 'antigravity'],
@@ -1004,10 +1039,9 @@ describe('settings', () => {
         expect.objectContaining({ antigravityGroup: 'Other' }),
       ),
     );
-    await waitFor(() =>
-      expect(gateway.refreshProvider).toHaveBeenCalledWith('antigravity'),
-    );
-    expect(gateway.refreshProvider).toHaveBeenCalledTimes(1);
+    // `update_settings` re-reads Antigravity itself (`antigravity_schedule`);
+    // a renderer refresh on top would collect twice per change.
+    expect(gateway.refreshProvider).not.toHaveBeenCalled();
   });
 
   it('applies rapid settings changes in request order', async () => {
@@ -1040,7 +1074,10 @@ describe('settings', () => {
     expect(peakWrites).toBe(1);
     expect(gateway.updateSettings).toHaveBeenNthCalledWith(
       2,
-      expect.objectContaining({ secondaryNotificationsEnabled: true }),
+      expect.objectContaining({
+        bubblesEnabled: false,
+        secondaryNotificationsEnabled: true,
+      }),
     );
   });
 
@@ -1144,6 +1181,35 @@ describe('settings', () => {
 
     await waitFor(() => expect(serialized.send).toHaveBeenCalledTimes(2));
     expect(peakSends).toBe(1);
+  });
+
+  it('keeps other-provider notifications to the selected providers', async () => {
+    asPanel();
+    const { gateway, emit } = fixture({
+      notificationsEnabled: true,
+      secondaryNotificationsEnabled: true,
+      selectedProviders: ['claude', 'antigravity'],
+    });
+    vi.mocked(gateway.getProviderStates).mockResolvedValue({
+      claude: active('claude', 1, 20, 30),
+      codex: active('codex', 1, 20, 30),
+      antigravity: active('antigravity', 1, 20, 30),
+    });
+    const adapter: NotificationAdapter = { ...notifications, send: vi.fn() };
+    renderApp(gateway, adapter);
+    await screen.findByLabelText('Claude usage');
+    await waitFor(() =>
+      expect(gateway.listenProviderStates).toHaveBeenCalled(),
+    );
+
+    // Codex is deselected, yet its actor still collects.
+    emit(active('codex', 2, 95, 30));
+    emit(active('antigravity', 2, 95, 30));
+
+    await waitFor(() => expect(adapter.send).toHaveBeenCalledTimes(1));
+    expect(adapter.send).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.stringContaining('Antigravity') }),
+    );
   });
 
   it('disables Open at login and explains why when autostart is unavailable', async () => {

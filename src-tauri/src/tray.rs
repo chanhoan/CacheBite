@@ -5,6 +5,7 @@
 //! cannot draw text beside its icon, so there the number lives in the tooltip
 //! (product decision D2). A left click opens the popover beside the icon.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -14,7 +15,7 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::refresh::ipc::{authorize, toggle_panel_from_tray, IpcError};
 use crate::store::DesktopStyle;
-use crate::window::{NativeCommand, Rect};
+use crate::window::{NativeCommand, Rect, PET_MENU_QUIT_ID, PET_MENU_TOGGLE_PANEL_ID};
 
 const TRAY_ID: &str = "bite";
 const ICON: &[u8] = include_bytes!("../icons/tray-bite-16.png");
@@ -39,13 +40,35 @@ const MAX_TOOLTIP_CHARS: usize = 64;
 #[derive(Default)]
 pub struct TraySpinner {
     task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    /// Whether the Minimal style (and so the tray) is on. A busy update that
+    /// lands just after switching away must not spin a hidden icon.
+    minimal: AtomicBool,
 }
 
 /// Builds the tray icon, visible only while the Minimal style is on.
 pub fn install(app: &AppHandle, style: DesktopStyle) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+
+    // Linux delivers no tray click events and some hosts show no icon without
+    // a menu, so the popover and Quit are reachable from one there. Elsewhere
+    // the menu opens on right-click; the app's `on_menu_event` dispatches both.
+    let menu = Menu::with_items(
+        app,
+        &[
+            &MenuItem::with_id(
+                app,
+                PET_MENU_TOGGLE_PANEL_ID,
+                "Show / hide usage",
+                true,
+                None::<&str>,
+            )?,
+            &MenuItem::with_id(app, PET_MENU_QUIT_ID, "Quit CacheBite", true, None::<&str>)?,
+        ],
+    )?;
     let tray = TrayIconBuilder::with_id(TRAY_ID)
         .icon(Image::from_bytes(ICON)?)
         .tooltip("CacheBite")
+        .menu(&menu)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
@@ -74,7 +97,10 @@ pub fn install(app: &AppHandle, style: DesktopStyle) -> tauri::Result<()> {
             }
         })
         .build(app)?;
-    app.manage(TraySpinner::default());
+    app.manage(TraySpinner {
+        minimal: AtomicBool::new(style == DesktopStyle::Minimal),
+        ..TraySpinner::default()
+    });
     tray.set_visible(style == DesktopStyle::Minimal)
 }
 
@@ -82,8 +108,18 @@ pub fn install(app: &AppHandle, style: DesktopStyle) -> tauri::Result<()> {
 /// every committed settings change; a missing tray (Linux without an indicator
 /// host) is not an error.
 pub fn sync_visibility(app: &AppHandle, style: DesktopStyle) {
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_visible(style == DesktopStyle::Minimal);
+    let minimal = style == DesktopStyle::Minimal;
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return;
+    };
+    let _ = tray.set_visible(minimal);
+    if let Some(spinner) = app.try_state::<TraySpinner>() {
+        spinner.minimal.store(minimal, Ordering::SeqCst);
+        if !minimal {
+            // The renderer stops sending tray updates outside Minimal, so a
+            // running spinner would otherwise never hear `busy: false`.
+            set_spinning(&spinner, tray, false);
+        }
     }
 }
 
@@ -110,6 +146,7 @@ pub fn update_tray(
     // tooltips, and the popover still carries every number.
     let _ = tray.set_title(Some(title.as_str()));
     let _ = tray.set_tooltip(Some(tooltip.as_str()));
+    let busy = busy && spinner.minimal.load(Ordering::SeqCst);
     set_spinning(&spinner, tray, busy);
     Ok(())
 }

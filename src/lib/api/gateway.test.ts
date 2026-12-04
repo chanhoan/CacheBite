@@ -229,6 +229,7 @@ describe('typed Tauri gateway', () => {
       width: 262,
       height: 52,
       bite,
+      relayout: false,
     });
     expect(placement).toEqual({ horizontal: 'left', vertical: 'down' });
     expect(invoked).toHaveBeenCalledWith('update_tray', {
@@ -296,6 +297,34 @@ describe('typed Tauri gateway', () => {
     expect(invoked).toHaveBeenCalledTimes(1);
     expect(invoked).toHaveBeenCalledWith('save_position', {
       position: { x: 20, y: 30 },
+    });
+    cleanup();
+  });
+
+  it('saves only the moves the caller attributes to the user', async () => {
+    vi.useFakeTimers();
+    const invoked = vi.fn();
+    mockIPC((command, args) => invoked(command, args));
+    windowMock.scaleFactor.mockResolvedValue(1);
+    const moved = vi.fn();
+    let userMove = false;
+
+    const cleanup = await tauriGateway.listenPositionMoved(
+      moved,
+      undefined,
+      () => userMove,
+    );
+    // The Compact card grew upward and the window moved to hold Bite still.
+    await windowMock.moved?.({ payload: { x: 5, y: 6 } });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(moved).not.toHaveBeenCalled();
+    expect(invoked).not.toHaveBeenCalled();
+
+    userMove = true;
+    await windowMock.moved?.({ payload: { x: 7, y: 8 } });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(invoked).toHaveBeenCalledWith('save_position', {
+      position: { x: 7, y: 8 },
     });
     cleanup();
   });

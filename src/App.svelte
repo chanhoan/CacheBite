@@ -118,6 +118,14 @@
   // `Date.now()` is not a reactive dependency; this ticker drives the
   // fresh→stale transitions and the "updated … ago" labels.
   const CLOCK_TICK_MS = 60_000;
+  const motionQuery =
+    typeof globalThis.matchMedia === 'function'
+      ? globalThis.matchMedia('(prefers-reduced-motion: reduce)')
+      : null;
+  let reducedMotion = $state(motionQuery?.matches ?? false);
+  motionQuery?.addEventListener?.('change', (event) => {
+    reducedMotion = event.matches;
+  });
   /**
    * The config windows load while native setup is still building collectors,
    * and the state their first reads need is managed only at its end. A
@@ -125,6 +133,9 @@
    */
   const STARTUP_RETRIES = 10;
   const STARTUP_RETRY_MS = 300;
+  /** Window moves this soon after a drag still belong to it. */
+  const DRAG_SETTLE_MS = 1_000;
+  let dragEndedAt = Number.NEGATIVE_INFINITY;
   /** The native sampler refreshes CPU/RAM every 2 s (disks every 30 s). */
   const HOST_POLL_MS = 2_000;
   let nowMs = $state(Date.now());
@@ -240,7 +251,10 @@
           event,
           primaryProvider(),
           notificationAdapter,
-          appSettings.secondaryNotificationsEnabled,
+          // "Include other providers" means the other *selected* ones; the
+          // Claude and Codex actors keep collecting when deselected.
+          appSettings.secondaryNotificationsEnabled &&
+            appSettings.selectedProviders.includes(event.provider),
         ),
       );
     }
@@ -324,6 +338,11 @@
         () => {
           positionSaveFailed = true;
         },
+        // ponytail: a grace period after the drag ends catches the OS's late
+        // move events; a drag-end event from the OS would be exact.
+        () =>
+          get(interactionStore).dragging ||
+          Date.now() - dragEndedAt < DRAG_SETTLE_MS,
       );
       if (stale(attempt)) return callCleanup(positionUnlisten);
       unlistenPosition = positionUnlisten;
@@ -522,10 +541,13 @@
       (appSettings.antigravityGroup ? [appSettings.antigravityGroup] : []),
   );
 
-  const changeSettings = (next: AppSettings) => {
+  const changeSettings = (patch: Partial<AppSettings>) => {
     const operation = settingsQueue
       .catch(() => undefined)
       .then(async () => {
+        // Applied to what the previous write committed, not to the settings
+        // the control saw, so queued changes to different fields all survive.
+        const next = { ...appSettings, ...patch };
         let merged = next;
         if (next.notificationsEnabled !== appSettings.notificationsEnabled) {
           notificationState = await serializeNotification((current) =>
@@ -562,12 +584,6 @@
     return operation;
   };
 
-  const changeGroup = async (next: AppSettings) => {
-    await changeSettings(next);
-    // "Changing the group re-reads usage once."
-    if (!settingsSaveFailed) providersStore.requestRefresh('antigravity');
-  };
-
   const refreshAll = () => {
     for (const provider of appSettings.selectedProviders)
       providersStore.requestRefresh(provider);
@@ -580,7 +596,7 @@
     size={36}
     manifest={petPackage?.manifest ?? null}
     assetBaseUrl={petPackage?.assetBaseUrl ?? ''}
-    reducedMotion={false}
+    {reducedMotion}
   />
 {/snippet}
 
@@ -624,8 +640,7 @@
           updateLine={updateView?.settingsLine ?? 'Not checked yet'}
           updateInstallable={updateView?.primaryAction === 'install' &&
             updateView.primaryEnabled}
-          onChange={(next) => void changeSettings(next)}
-          onGroupChange={(next) => void changeGroup(next)}
+          onChange={(patch) => void changeSettings(patch)}
           onBack={() => (showSettings = false)}
           onQuit={() => void gateway.quit()}
           onInstallUpdate={() => void gateway.installUpdate().catch(() => {})}
@@ -681,8 +696,11 @@
         onTogglePanel={() => void gateway.togglePanel().catch(() => {})}
         onShowMenu={() => void gateway.showPetMenu().catch(() => {})}
         onStartDrag={() => void gateway.startDragging().catch(() => {})}
-        onDraggingChange={(dragging) => interactionStore.setDragging(dragging)}
-        fit={(size, bite) => gateway.fitOverlay(size, bite)}
+        onDraggingChange={(dragging) => {
+          if (!dragging) dragEndedAt = Date.now();
+          interactionStore.setDragging(dragging);
+        }}
+        fit={(size, bite, relayout) => gateway.fitOverlay(size, bite, relayout)}
         onTray={(status) => void gateway.updateTray(status).catch(() => {})}
       />
       {#if positionSaveFailed}<p class="status" role="status">

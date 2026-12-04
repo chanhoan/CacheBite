@@ -99,6 +99,8 @@ export interface ProviderUiSnapshot {
   readonly isCached: boolean;
   readonly revision: number;
   readonly groups: readonly string[] | null;
+  /** The Antigravity group these numbers were sampled from. */
+  readonly group?: string | null;
   readonly failureClass: FailureClass | null;
   readonly unavailableReason: UnavailableReason | null;
 }

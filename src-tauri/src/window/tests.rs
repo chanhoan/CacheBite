@@ -289,6 +289,39 @@ fn a_walk_inside_a_fixed_window_does_not_move_the_window() {
     assert_eq!(placed.rect, window);
 }
 
+/// Dropping Compact past the screen midpoint flips the capsule to Bite's other
+/// side without resizing; the re-layout must still keep Bite where it was let go.
+#[test]
+fn a_relayout_after_the_sides_flip_keeps_bite_on_screen() {
+    let window = rect(1200.0, 900.0, 354.0, 52.0);
+    let before = rect(0.0, 0.0, 52.0, 52.0);
+    let after = rect(302.0, 0.0, 52.0, 52.0);
+    let size = Size {
+        width: 354.0,
+        height: 52.0,
+    };
+    let placed = relayout_keeping_anchor(
+        window,
+        Some(before),
+        after,
+        size,
+        WORK_AREA,
+        PLACEMENT_MARGIN,
+    );
+    assert_eq!(placed.rect.x + after.x, window.x + before.x);
+    assert_eq!(placed.rect.y, window.y);
+    // The ordinary fit leaves the origin alone at the same size (a walk).
+    let walk = fit_keeping_anchor(
+        window,
+        Some(before),
+        after,
+        size,
+        WORK_AREA,
+        PLACEMENT_MARGIN,
+    );
+    assert_eq!(walk.rect, window);
+}
+
 #[test]
 fn content_opens_toward_the_centre_and_stays_inside_the_work_area() {
     // Bite in the top-right: the content belongs to its left and below.

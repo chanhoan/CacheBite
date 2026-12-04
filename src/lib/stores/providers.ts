@@ -170,18 +170,30 @@ export function createProvidersStore(
     markResetPending(
       provider: Provider,
       revision: number,
+      nowMs: number = Date.now(),
     ): readonly UsageTransitionEvent[] {
       settleRefresh(provider);
       let events: readonly UsageTransitionEvent[] = [];
       update((state) => {
         const current = state[provider];
         if (revision < current.revision) return state;
-        const windows = (['session', 'weekly'] as const).filter(
-          (window) =>
-            current.snapshot?.[window] !== null &&
-            current.snapshot?.[window] !== undefined &&
-            !current.resetWindows.has(window),
-        );
+        // The native flag is provider-wide: it fires at the earliest reset.
+        // Only windows whose own reset has passed are announced; if clocks
+        // disagree and none has, the earliest known one is the one that
+        // fired. With no reset time known at all, every window stays a guess.
+        const pending = (['session', 'weekly'] as const)
+          .flatMap((window) => {
+            const reading = current.snapshot?.[window];
+            if (!reading || current.resetWindows.has(window)) return [];
+            const at = reading.resetsAt ? Date.parse(reading.resetsAt) : NaN;
+            return [{ window, at: Number.isFinite(at) ? at : Infinity }];
+          })
+          .sort((a, b) => a.at - b.at);
+        const due = pending.filter((entry) => entry.at <= nowMs);
+        const known = pending.filter((entry) => Number.isFinite(entry.at));
+        const windows = (
+          due.length > 0 ? due : known.length > 0 ? known.slice(0, 1) : pending
+        ).map((entry) => entry.window);
         const resetWindows = new Set(current.resetWindows);
         for (const window of windows) resetWindows.add(window);
         events = windows.map((window) => ({

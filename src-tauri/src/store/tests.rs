@@ -52,6 +52,7 @@ fn snapshot(provider: Provider, revision: u64) -> ProviderUsageSnapshot {
         is_cached: false,
         revision,
         groups: None,
+        group: None,
     }
 }
 
@@ -61,6 +62,7 @@ fn antigravity_groups_and_no_quota_round_trip() {
     let repository = SnapshotRepository::new(dir.path());
     let sample = ProviderUsageSnapshot {
         groups: Some(vec!["Gemini Models".into()]),
+        group: None,
         ..snapshot(Provider::Antigravity, 1)
     };
     repository
@@ -86,6 +88,7 @@ fn snapshot_rejects_invalid_group_lists() {
     for groups in [vec!["bad\nname".into()], vec!["Gemini".into(); 9]] {
         let sample = ProviderUsageSnapshot {
             groups: Some(groups),
+            group: None,
             ..snapshot(Provider::Antigravity, 1)
         };
         assert_eq!(

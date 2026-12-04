@@ -210,6 +210,7 @@ fn success(
             is_cached: false,
             revision: 999,
             groups: None,
+            group: None,
         },
     }
 }

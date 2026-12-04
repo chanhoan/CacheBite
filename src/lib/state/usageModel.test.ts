@@ -120,6 +120,28 @@ describe('rows', () => {
     const rows = buildRows(healthy, ALL, 'remaining', 'Gemini Models', NOW);
     expect(rows.map((row) => row.provider)).toEqual(ALL);
     expect(rows[2]?.meta).toBe('Gemini Models');
+    // The group the numbers came from wins over the saved preference.
+    const sampled = active('antigravity', 5, 28);
+    const fallback = buildRows(
+      {
+        ...healthy,
+        antigravity: {
+          ...sampled,
+          state: {
+            ...sampled.state,
+            snapshot: sampled.state.snapshot && {
+              ...sampled.state.snapshot,
+              group: 'Claude and GPT models',
+            },
+          },
+        },
+      },
+      ['antigravity'],
+      'remaining',
+      'Gemini Models',
+      NOW,
+    );
+    expect(fallback[0]?.meta).toBe('Claude and GPT models');
     expect(tightest(rows)).toMatchObject({
       provider: 'claude',
       meter: { window: 'weekly', usedPercent: 81, shownPercent: 19 },
@@ -286,6 +308,28 @@ describe('Compact copy', () => {
     expect(
       capsuleCopy(noQuotaFirst, 'remaining', 'normal', null, NOW).title,
     ).toBe('Antigravity · No quota for this sign-in');
+  });
+
+  it('says the CLI is missing when no selected CLI is installed', () => {
+    const missing = buildRows(
+      {
+        claude: withoutData('claude', 'unavailable', 'not_installed'),
+        codex: withoutData('codex', 'unavailable', 'not_installed'),
+        antigravity: withoutData('antigravity', 'unavailable', 'not_installed'),
+      },
+      ['claude', 'codex'],
+      'remaining',
+      null,
+      NOW,
+    );
+    expect(
+      capsuleCopy(missing, 'remaining', 'normal', null, NOW),
+    ).toMatchObject({
+      spinner: false,
+      title: 'Claude · Not installed',
+      sub: 'Open for details',
+    });
+    expect(cardCopy(missing).title).toBe('Claude · Not installed');
   });
 
   it('keeps checking while any provider is still loading', () => {

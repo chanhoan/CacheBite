@@ -538,6 +538,7 @@ fn normalize(
         is_cached: false,
         revision: 0,
         groups: None,
+        group: None,
     })
 }
 

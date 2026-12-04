@@ -85,6 +85,40 @@ describe('domain presentation rules', () => {
     expect(derivePetUiState(updated.state, NOW).sessionSeverity).toBe(expected);
   });
 
+  it('raises nothing when the Antigravity group behind the numbers changes', () => {
+    const calm = applyProviderUpdate(
+      createProviderState('antigravity'),
+      snapshot({
+        provider: 'antigravity',
+        group: 'Gemini Models',
+        session: { usedPercent: 10, windowMinutes: 300, resetsAt: null },
+        weekly: { usedPercent: 10, windowMinutes: 10080, resetsAt: null },
+      }),
+      NOW,
+    );
+    const otherGroup = snapshot({
+      provider: 'antigravity',
+      revision: 2,
+      session: { usedPercent: 95, windowMinutes: 300, resetsAt: null },
+      weekly: { usedPercent: 95, windowMinutes: 10080, resetsAt: null },
+    });
+    expect(
+      applyProviderUpdate(
+        calm.state,
+        { ...otherGroup, group: 'Claude and GPT models' },
+        NOW,
+      ).events,
+    ).toEqual([]);
+    // The same group climbing past 90 % still raises.
+    expect(
+      applyProviderUpdate(
+        calm.state,
+        { ...otherGroup, group: 'Gemini Models' },
+        NOW,
+      ).events.length,
+    ).toBeGreaterThan(0);
+  });
+
   it.each([
     ['2026-07-16T11:40:00Z', false, 'active'],
     ['2026-07-16T11:39:59.999Z', true, 'active'],

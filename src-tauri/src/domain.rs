@@ -113,6 +113,11 @@ pub struct ProviderUsageSnapshot {
     pub revision: u64,
     #[serde(default)]
     pub groups: Option<Vec<String>>,
+    /// The Antigravity model group these numbers belong to. It can differ from
+    /// the saved preference (the group vanished, or had no quota), so labels
+    /// must read it from here rather than from settings.
+    #[serde(default)]
+    pub group: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

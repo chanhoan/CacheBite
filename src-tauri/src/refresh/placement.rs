@@ -12,8 +12,8 @@ use super::ipc::{authorize, IpcError};
 use crate::{
     store::LogicalPosition,
     window::{
-        fit_keeping_anchor, place_toward_center, snap_to_corner, HorizontalSide, NativeCommand,
-        Rect, Size, VerticalSide, PLACEMENT_MARGIN,
+        fit_keeping_anchor, place_toward_center, relayout_keeping_anchor, snap_to_corner,
+        HorizontalSide, NativeCommand, Rect, Size, VerticalSide, PLACEMENT_MARGIN,
     },
 };
 
@@ -44,6 +44,10 @@ struct AnchorState {
     bite: Option<Rect>,
     /// The tray icon's rect in physical screen pixels.
     tray: Option<Rect>,
+    /// The popover content's natural height in logical pixels, as the renderer
+    /// last measured it. The window's own height may be clamped to a short
+    /// display; reusing that would keep the popover clipped on a taller one.
+    panel_height: Option<f64>,
 }
 
 impl PanelAnchor {
@@ -58,6 +62,13 @@ impl PanelAnchor {
     pub fn use_tray(&self, rect: Rect) {
         if let Ok(mut state) = self.state.lock() {
             state.tray = Some(rect);
+        }
+    }
+
+    /// Records the popover content's natural height (logical).
+    pub fn set_panel_height(&self, height: f64) {
+        if let Ok(mut state) = self.state.lock() {
+            state.panel_height = Some(height);
         }
     }
 
@@ -112,9 +123,10 @@ pub(crate) fn position_panel(
             bite_on_screen(window, anchor_state.bite, scale)
         }
     };
+    let current_height = f64::from(panel_size.height);
     let requested = Size {
         width: f64::from(panel_size.width),
-        height: f64::from(panel_size.height),
+        height: requested_height(anchor_state.panel_height, current_height, scale),
     };
     let placed = place_toward_center(
         anchor,
@@ -123,8 +135,9 @@ pub(crate) fn position_panel(
         PANEL_ANCHOR_GAP_LOGICAL * scale,
         PLACEMENT_MARGIN * scale,
     );
-    if placed.rect.height < requested.height {
-        // Taller than the work area: cut to fit and let the popover scroll.
+    if (placed.rect.height - current_height).abs() >= 1.0 {
+        // Cut to a short work area (the popover scrolls), or grown back to
+        // the natural height once there is room again.
         panel
             .set_size(tauri::PhysicalSize::new(
                 placed.rect.width.round() as u32,
@@ -138,6 +151,12 @@ pub(crate) fn position_panel(
             placed.rect.y.round() as i32,
         ))
         .map_err(|_| IpcError::PanelUnavailable)
+}
+
+/// The popover height to place, in physical pixels: the content's natural
+/// height when the renderer has reported one, else the window's current one.
+fn requested_height(natural_logical: Option<f64>, current_physical: f64, scale: f64) -> f64 {
+    natural_logical.map_or(current_physical, |height| (height * scale).ceil())
 }
 
 /// Bite's rect on screen: the reported rect offset by the window origin, or the
@@ -165,6 +184,7 @@ pub fn fit_overlay(
     width: f64,
     height: f64,
     bite: Rect,
+    relayout: Option<bool>,
 ) -> Result<OverlayPlacementDto, IpcError> {
     authorize(&window, NativeCommand::FitOverlay)?;
     if !valid_extent(width) || !valid_extent(height) || !valid_bite(bite) {
@@ -190,7 +210,12 @@ pub fn fit_overlay(
         height: rect.height * scale,
     };
     // Bite keeps its place on screen; the window moves around it.
-    let placed = fit_keeping_anchor(
+    let fit = if relayout.unwrap_or(false) {
+        relayout_keeping_anchor
+    } else {
+        fit_keeping_anchor
+    };
+    let placed = fit(
         current,
         previous.map(physical),
         physical(bite),
@@ -337,6 +362,44 @@ mod tests {
             }
         );
         assert_eq!(bite_on_screen(window, None, 1.5), window);
+    }
+
+    #[test]
+    fn a_popover_clamped_on_a_short_display_regrows_on_a_tall_one() {
+        let short = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1280.0,
+            height: 400.0,
+        };
+        let tall = Rect {
+            height: 1400.0,
+            ..short
+        };
+        let bite = Rect {
+            x: 600.0,
+            y: 200.0,
+            width: 52.0,
+            height: 52.0,
+        };
+        let natural = Some(640.0);
+        let size = |current: f64| Size {
+            width: 340.0,
+            height: requested_height(natural, current, 1.0),
+        };
+        let clamped = place_toward_center(bite, size(640.0), short, 12.0, PLACEMENT_MARGIN);
+        assert!(clamped.rect.height < 640.0);
+        // The window is now short, but the request still uses the natural height.
+        let regrown = place_toward_center(
+            bite,
+            size(clamped.rect.height),
+            tall,
+            12.0,
+            PLACEMENT_MARGIN,
+        );
+        assert_eq!(regrown.rect.height, 640.0);
+        assert_eq!(requested_height(None, 512.0, 1.5), 512.0);
+        assert_eq!(requested_height(Some(100.2), 512.0, 1.5), 151.0);
     }
 
     #[test]

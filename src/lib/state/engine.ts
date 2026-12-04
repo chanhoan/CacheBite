@@ -162,6 +162,11 @@ export function applyProviderUpdate(
       resetWindows: new Set(),
     };
     const next = derivePetUiState(nextState, nowMs);
+    // Another Antigravity group is another quota: its numbers neither raise
+    // nor reset the previous group's.
+    const sameQuota =
+      (state.snapshot?.group ?? null) === (update.group ?? null);
+    if (!sameQuota) return { state: nextState, accepted: true, events: [] };
     const events = (['session', 'weekly'] as const).flatMap(
       (window): DomainEvent[] => {
         const before =

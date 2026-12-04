@@ -473,14 +473,22 @@ const RETIRED_PETS: &[(&str, &str)] = &[
     ("momo", "Momo"),
 ];
 
-/// Deletes installed copies of retired packages, but only while they are still
-/// stock.
+/// Moves installed copies of retired packages out of the pet directory, but
+/// only while they still look stock.
 ///
 /// A renamed package is a user customization, and `should_preserve_installed`
 /// already refuses to clobber those — retirement follows the same rule rather
-/// than reaching around it. Failures are logged and skipped: losing a stale
-/// directory matters far less than installing the packages that replace it.
+/// than reaching around it. "Looks stock" cannot see edited frames, so nothing
+/// is deleted: the directory moves to `retired-pets/`, outside the asset scope
+/// and the loader's reach. Failures are logged and skipped: a stale directory
+/// matters far less than installing the packages that replace it.
 fn remove_retired_pet_packages(installed_pets: &Path, repository: &store::PetPackageRepository) {
+    let Some(archive) = installed_pets
+        .parent()
+        .map(|app_data| app_data.join("retired-pets"))
+    else {
+        return;
+    };
     for (retired, stock_name) in RETIRED_PETS {
         let stale = installed_pets.join(retired);
         if !stale.exists() {
@@ -494,8 +502,15 @@ fn remove_retired_pet_packages(installed_pets: &Path, repository: &store::PetPac
         if !is_stock {
             continue;
         }
-        if let Err(error) = fs::remove_dir_all(&stale) {
-            eprintln!("failed to remove retired pet package {retired}: {error}");
+        let target = archive.join(retired);
+        if target.exists() {
+            // An earlier archive is never overwritten; the copy stays put.
+            eprintln!("retired pet package {retired} already archived; leaving it installed");
+            continue;
+        }
+        if let Err(error) = fs::create_dir_all(&archive).and_then(|()| fs::rename(&stale, &target))
+        {
+            eprintln!("failed to archive retired pet package {retired}: {error}");
         }
     }
 }
@@ -855,7 +870,7 @@ mod tests {
     }
 
     #[test]
-    fn removes_retired_pet_packages_from_the_install_directory() {
+    fn archives_retired_pet_packages_out_of_the_install_directory() {
         let temp = tempfile::tempdir().unwrap();
         let bundled = temp.path().join("resources/pets");
         let app_data = temp.path().join("app-data");
@@ -871,7 +886,71 @@ mod tests {
         super::install_bundled_pet_packages(temp.path(), &app_data).unwrap();
 
         assert!(!app_data.join("pets/cat").exists());
+        assert!(app_data.join("retired-pets/cat/manifest.json").exists());
         assert!(app_data.join("pets/tabby").exists());
+    }
+
+    #[test]
+    fn archives_edited_frames_under_a_stock_name_instead_of_deleting_them() {
+        let temp = tempfile::tempdir().unwrap();
+        let bundled = temp.path().join("resources/pets");
+        let app_data = temp.path().join("app-data");
+        write_bundled_manifest(&bundled, "bite", "Bite", 1);
+        // Stock display name, but the user redrew a frame.
+        fs::create_dir_all(app_data.join("pets/corgi/frames")).unwrap();
+        fs::write(app_data.join("pets/corgi/frames/idle.png"), "my drawing").unwrap();
+        fs::write(
+            app_data.join("pets/corgi/manifest.json"),
+            r#"{"id":"corgi","displayName":"Corgi","version":1,"defaultSize":{"width":128,"height":128},"animations":{"idle":{"type":"image","source":"frames/idle.png"}},"states":{}}"#,
+        )
+        .unwrap();
+
+        super::install_bundled_pet_packages(temp.path(), &app_data).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(app_data.join("retired-pets/corgi/frames/idle.png")).unwrap(),
+            "my drawing"
+        );
+    }
+
+    #[test]
+    fn archives_an_unloadable_retired_package_instead_of_deleting_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let bundled = temp.path().join("resources/pets");
+        let app_data = temp.path().join("app-data");
+        write_bundled_manifest(&bundled, "bite", "Bite", 1);
+        // A custom package that fails to load (missing frame) counts as stock.
+        fs::create_dir_all(app_data.join("pets/momo")).unwrap();
+        fs::write(app_data.join("pets/momo/notes.txt"), "keep me").unwrap();
+        fs::write(app_data.join("pets/momo/manifest.json"), "not json").unwrap();
+
+        super::install_bundled_pet_packages(temp.path(), &app_data).unwrap();
+
+        assert!(!app_data.join("pets/momo").exists());
+        assert_eq!(
+            fs::read_to_string(app_data.join("retired-pets/momo/notes.txt")).unwrap(),
+            "keep me"
+        );
+    }
+
+    #[test]
+    fn never_overwrites_an_earlier_archive() {
+        let temp = tempfile::tempdir().unwrap();
+        let bundled = temp.path().join("resources/pets");
+        let app_data = temp.path().join("app-data");
+        write_bundled_manifest(&bundled, "bite", "Bite", 1);
+        fs::create_dir_all(app_data.join("retired-pets/momo")).unwrap();
+        fs::write(app_data.join("retired-pets/momo/notes.txt"), "first").unwrap();
+        fs::create_dir_all(app_data.join("pets/momo")).unwrap();
+        fs::write(app_data.join("pets/momo/notes.txt"), "second").unwrap();
+
+        super::install_bundled_pet_packages(temp.path(), &app_data).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(app_data.join("retired-pets/momo/notes.txt")).unwrap(),
+            "first"
+        );
+        assert!(app_data.join("pets/momo/notes.txt").exists());
     }
 
     #[test]

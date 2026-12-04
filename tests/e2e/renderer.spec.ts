@@ -70,6 +70,31 @@ describe('CacheBite v2 overlay', () => {
     expect(width).toBe(354);
   });
 
+  it('leaves no space below the stage, which the native fit cannot see', async () => {
+    // `fit_overlay` sizes the window from `.stage`. Anything its wrapper adds
+    // (an inline-level stage sits on a text baseline, +4 px below it) overflows
+    // the window and shows scrollbars in the overlay.
+    const gap = () =>
+      browser.execute(
+        () =>
+          document.querySelector('.content')!.getBoundingClientRect().height -
+          document.querySelector('.stage')!.getBoundingClientRect().height,
+      );
+    for (const query of [
+      'style=compact&providers=2',
+      'style=full&providers=3',
+      'style=minimal&providers=1',
+    ]) {
+      await overlay(query);
+      await $('.stage').waitForDisplayed();
+      expect(await gap()).toBeLessThan(0.5);
+    }
+    await overlay('style=compact&providers=2');
+    await $('.stage').moveTo();
+    await $('section[aria-label="Usage"]').waitForDisplayed();
+    expect(await gap()).toBeLessThan(0.5);
+  });
+
   it('dims the capsule number and the Full columns while offline', async () => {
     await overlay('style=compact&providers=3&scenario=offline');
     await $('[role="group"][aria-label^="Tightest limit"]').waitForDisplayed();
