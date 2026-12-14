@@ -260,18 +260,7 @@ pub fn fit_overlay(
         usable_area(&monitor),
         PLACEMENT_MARGIN * scale,
     );
-    window
-        .set_size(tauri::PhysicalSize::new(
-            placed.rect.width.round() as u32,
-            placed.rect.height.round() as u32,
-        ))
-        .map_err(|_| IpcError::PanelUnavailable)?;
-    window
-        .set_position(tauri::PhysicalPosition::new(
-            placed.rect.x.round() as i32,
-            placed.rect.y.round() as i32,
-        ))
-        .map_err(|_| IpcError::PanelUnavailable)?;
+    apply_overlay_bounds(&window, placed.rect)?;
     if let Some(panel) = app.get_webview_window("panel") {
         if panel.is_visible().unwrap_or(false) {
             position_panel(&window, &panel)?;
@@ -310,6 +299,85 @@ pub(crate) fn snap_full_widget(window: &tauri::WebviewWindow) -> Option<LogicalP
         x: snapped.x / scale,
         y: snapped.y / scale,
     })
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct OverlayFrame {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+}
+
+fn overlay_frame(rect: Rect) -> OverlayFrame {
+    OverlayFrame {
+        x: rect.x.round() as i32,
+        y: rect.y.round() as i32,
+        width: rect.width.round().max(1.0) as u32,
+        height: rect.height.round().max(1.0) as u32,
+    }
+}
+
+/// Applies the overlay's next position and size.
+///
+/// On Windows, calling `set_size` then `set_position` emits two separate
+/// `SetWindowPos` commits: an upward-growing Compact card expands downward
+/// first and then jumps up, and collapsing shrinks while still high on screen.
+/// Combining both into one `SetWindowPos` keeps the move and resize atomic.
+fn apply_overlay_bounds(window: &tauri::WebviewWindow, rect: Rect) -> Result<(), IpcError> {
+    let target = overlay_frame(rect);
+    let size = tauri::PhysicalSize::new(target.width, target.height);
+    let position = tauri::PhysicalPosition::new(target.x, target.y);
+    let size_changed = window.inner_size().ok() != Some(size);
+    let position_changed = window.outer_position().ok() != Some(position);
+    if !size_changed && !position_changed {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    if size_changed && position_changed {
+        if let Ok(hwnd) = window.hwnd() {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                SetWindowPos, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOOWNERZORDER, SWP_NOZORDER,
+            };
+            let (frame_w, frame_h) = match (window.outer_size(), window.inner_size()) {
+                (Ok(outer), Ok(inner)) => (
+                    outer.width.saturating_sub(inner.width),
+                    outer.height.saturating_sub(inner.height),
+                ),
+                _ => (0, 0),
+            };
+            // SAFETY: `hwnd` belongs to this live Tauri window; combining move
+            // and resize into one `SetWindowPos` avoids the intermediate DWM
+            // frame between separate size and position calls, and
+            // `SWP_NOCOPYBITS` prevents DWM from blitting stale top-left bits
+            // to the new origin before WebView2 paints the resized surface.
+            let applied = unsafe {
+                SetWindowPos(
+                    hwnd.0,
+                    std::ptr::null_mut(),
+                    target.x,
+                    target.y,
+                    target.width.saturating_add(frame_w) as i32,
+                    target.height.saturating_add(frame_h) as i32,
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOCOPYBITS,
+                )
+            };
+            if applied != 0 {
+                return Ok(());
+            }
+        }
+    }
+    if size_changed {
+        window
+            .set_size(size)
+            .map_err(|_| IpcError::PanelUnavailable)?;
+    }
+    if position_changed {
+        window
+            .set_position(position)
+            .map_err(|_| IpcError::PanelUnavailable)?;
+    }
+    Ok(())
 }
 
 fn window_rect(window: &tauri::WebviewWindow) -> Option<Rect> {
@@ -486,5 +554,37 @@ mod tests {
         assert!(!valid_bite(bite(-1.0, 52.0)));
         assert!(!valid_bite(bite(f64::INFINITY, 52.0)));
         assert!(!valid_bite(bite(0.0, 0.0)));
+    }
+
+    #[test]
+    fn overlay_frame_rounds_physical_coordinates_and_keeps_positive_extent() {
+        assert_eq!(
+            overlay_frame(Rect {
+                x: -120.6,
+                y: 44.4,
+                width: 353.6,
+                height: 329.2,
+            }),
+            OverlayFrame {
+                x: -121,
+                y: 44,
+                width: 354,
+                height: 329,
+            }
+        );
+        assert_eq!(
+            overlay_frame(Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 0.2,
+                height: 0.0,
+            }),
+            OverlayFrame {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            }
+        );
     }
 }

@@ -75,6 +75,7 @@
     onStartDrag,
     onDraggingChange,
     fit,
+    onPlacementChange,
     onTray,
   }: {
     rows: readonly UsageRow[];
@@ -99,13 +100,17 @@
       bite: LogicalRect,
       relayout?: boolean,
     ) => Promise<OverlayPlacement>;
+    onPlacementChange?: (placement: OverlayPlacement) => void;
     onTray: (status: TrayStatus) => void;
   } = $props();
 
   /** "After a reset the capsule turns green for 4 seconds." */
   const RESET_MOMENT_MS = 4_000;
-  // Allow the pointer to cross the gap between Bite and the card.
-  const HOVER_COLLAPSE_DELAY_MS = 350;
+  // Allow the pointer to cross the gap between Bite and the card; together
+  // with `CARD_CLOSE_MS` this keeps the 350 ms total hover collapse timing.
+  const HOVER_COLLAPSE_DELAY_MS = 130;
+  const CARD_CLOSE_MS = 220;
+  const CARD_REVEAL_FALLBACK_MS = 60;
   const IDLE_CHECK_MS = 30_000;
   const SHELF_WIDTH = [220, 240, 360] as const;
 
@@ -140,13 +145,17 @@
   let pointer: PetPointerState | null = null;
   let gestureOpen = $state(false);
 
+  type CardPhase = 'closed' | 'opening' | 'open' | 'closing';
   let hovered = $state(false);
   let pinned = $state(false);
   let autoOpen = $state(false);
+  let cardPhase = $state<CardPhase>('closed');
   let resetActive = $state(false);
   let lastInputAt = Date.now();
   let lastClickAt: number | null = null;
   let previousTightest: number | null = null;
+  let openGeneration = 0;
+  let inFlightFit: { key: string; promise: Promise<void> } | null = null;
 
   type Timer = ReturnType<typeof setTimeout>;
   /** Plain bookkeeping, not state: every pending timer, cleared on destroy. */
@@ -168,6 +177,10 @@
   let walkTimer: ReturnType<typeof setTimeout> | null = null;
   let singleClickTimer: ReturnType<typeof setTimeout> | null = null;
   let collapseTimer: ReturnType<typeof setTimeout> | null = null;
+  let closeTimer: ReturnType<typeof setTimeout> | null = null;
+  let revealFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+  let revealRaf1: number | null = null;
+  let revealRaf2: number | null = null;
   let autoOpenTimer: ReturnType<typeof setTimeout> | null = null;
 
   const mood = $derived(biteMood(rows));
@@ -202,10 +215,56 @@
           ? 'resting'
           : 'normal',
   );
-  const expanded = $derived(
+  const wantExpanded = $derived(
     desktopStyle === 'compact' && (pinned || hovered || autoOpen),
   );
+  const expanded = $derived(
+    desktopStyle === 'compact' && cardPhase !== 'closed',
+  );
   const top = $derived(tightest(rows));
+
+  function cancelReveal() {
+    openGeneration += 1;
+    cancel(revealFallbackTimer);
+    revealFallbackTimer = null;
+    if (revealRaf1 !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(revealRaf1);
+    }
+    if (revealRaf2 !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(revealRaf2);
+    }
+    revealRaf1 = null;
+    revealRaf2 = null;
+  }
+
+  function cancelClose() {
+    cancel(closeTimer);
+    closeTimer = null;
+  }
+
+  function scheduleReveal(generation: number) {
+    const commit = () => {
+      if (generation !== openGeneration || cardPhase !== 'opening') return;
+      cancelReveal();
+      cardPhase = 'open';
+    };
+    revealFallbackTimer = later(commit, CARD_REVEAL_FALLBACK_MS);
+    if (typeof requestAnimationFrame !== 'function') {
+      commit();
+      return;
+    }
+    // Wait two frames after `fit_overlay` resolves so WebView2 / WKWebView
+    // commits the resized surface with the card painted at `opacity: 0` before
+    // the reveal transition begins.
+    revealRaf1 = requestAnimationFrame(() => {
+      revealRaf1 = null;
+      if (generation !== openGeneration) return;
+      revealRaf2 = requestAnimationFrame(() => {
+        revealRaf2 = null;
+        commit();
+      });
+    });
+  }
 
   function stopWalk() {
     cancel(walkTimer);
@@ -312,7 +371,10 @@
       if (autoOpenCrossed(previousTightest, used)) {
         autoOpen = true;
         cancel(autoOpenTimer);
-        autoOpenTimer = later(() => (autoOpen = false), AUTO_OPEN_MS);
+        autoOpenTimer = later(
+          () => (autoOpen = false),
+          Math.max(0, AUTO_OPEN_MS - CARD_CLOSE_MS),
+        );
       }
       previousTightest = used;
     });
@@ -347,21 +409,21 @@
     if (clip === 'sleep' && mood !== 'sleep' && !dragging) play('idle');
   }
 
-  function reportFit(relayout = false) {
-    if (!root || !biteEl || dragging) return;
+  function reportFit(relayout = false): Promise<void> {
+    if (!root || !biteEl || dragging) return Promise.resolve();
     const box = root.getBoundingClientRect();
     const biteBox = biteEl.getBoundingClientRect();
-    if (box.width <= 0 || box.height <= 0) return;
-    void fit(
-      { width: Math.ceil(box.width), height: Math.ceil(box.height) },
-      {
-        x: Math.max(0, biteBox.left - box.left),
-        y: Math.max(0, biteBox.top - box.top),
-        width: Math.max(1, biteBox.width),
-        height: Math.max(1, biteBox.height),
-      },
-      relayout,
-    )
+    if (box.width <= 0 || box.height <= 0) return Promise.resolve();
+    const size = { width: Math.ceil(box.width), height: Math.ceil(box.height) };
+    const biteRect = {
+      x: Math.max(0, biteBox.left - box.left),
+      y: Math.max(0, biteBox.top - box.top),
+      width: Math.max(1, biteBox.width),
+      height: Math.max(1, biteBox.height),
+    };
+    const key = `${size.width}:${size.height}:${Math.round(biteRect.x)}:${Math.round(biteRect.y)}:${relayout ? 1 : 0}`;
+    if (inFlightFit?.key === key) return inFlightFit.promise;
+    const promise = fit(size, biteRect, relayout)
       .then(async (next) => {
         if (
           next.horizontal === placement.horizontal &&
@@ -369,15 +431,73 @@
         )
           return;
         placement = next;
+        onPlacementChange?.(next);
         if (relayout) return;
         // The flipped layout moves Bite inside a window that may keep its
         // size, so no resize fires: measure again and let the native side
         // keep Bite (and the popover anchor) where it was dropped.
         await tick();
-        reportFit(true);
+        await reportFit(true);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        if (inFlightFit?.promise === promise) inFlightFit = null;
+      });
+    inFlightFit = { key, promise };
+    return promise;
   }
+
+  $effect(() => {
+    const style = desktopStyle;
+    const want = wantExpanded;
+    untrack(() => {
+      if (style !== 'compact') {
+        cancelReveal();
+        cancelClose();
+        cardPhase = 'closed';
+        return;
+      }
+      if (want) {
+        cancelClose();
+        if (cardPhase === 'closing') {
+          cardPhase = 'open';
+          return;
+        }
+        if (cardPhase === 'closed') {
+          cancelReveal();
+          const generation = openGeneration;
+          cardPhase = 'opening';
+          // Two microtask flushes let `CompactIsland` measure the card body
+          // and lock `.card-stage` to its full height before `reportFit()`.
+          void tick()
+            .then(() => tick())
+            .then(() => {
+              if (generation !== openGeneration) return;
+              return reportFit();
+            })
+            .then(() => {
+              if (generation !== openGeneration || cardPhase !== 'opening')
+                return;
+              scheduleReveal(generation);
+            });
+        }
+        return;
+      }
+      cancelReveal();
+      if (cardPhase === 'opening') {
+        cardPhase = 'closed';
+        return;
+      }
+      if (cardPhase === 'open') {
+        cardPhase = 'closing';
+        cancelClose();
+        closeTimer = later(() => {
+          closeTimer = null;
+          if (cardPhase === 'closing') cardPhase = 'closed';
+        }, CARD_CLOSE_MS);
+      }
+    });
+  });
 
   $effect(() => {
     if (!root || typeof ResizeObserver === 'undefined') return;
@@ -500,6 +620,7 @@
   }
 
   onDestroy(() => {
+    cancelReveal();
     timers.forEach(clearTimeout);
     timers = [];
   });
@@ -588,6 +709,7 @@
       dots={providerDots(rows)}
       {host}
       {expanded}
+      {cardPhase}
       state={surface}
       lifted={dragging}
       {biteSide}
@@ -636,6 +758,9 @@
     align-items: flex-start;
     gap: 6px;
   }
+  .stage[data-style='compact'] {
+    pointer-events: none;
+  }
   .bite-hit {
     touch-action: none;
     cursor: grab;
@@ -647,5 +772,6 @@
   }
   .bubble {
     max-width: 240px;
+    pointer-events: auto;
   }
 </style>
