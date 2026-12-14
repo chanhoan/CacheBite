@@ -133,6 +133,7 @@
     flex-direction: column;
     gap: 10px;
     width: 340px;
+    max-width: 100%;
     padding: 14px;
     border-radius: 24px;
     font-family: var(--cb-font);

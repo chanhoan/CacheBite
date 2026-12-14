@@ -382,9 +382,10 @@
     flex-direction: column;
     gap: 16px;
     width: 340px;
+    max-width: 100%;
     padding: 14px;
     border-radius: 24px;
-    background: var(--cb-pop-settings-bg);
+    background: var(--cb-pop-bg);
     font-family: var(--cb-font);
     color: var(--cb-label);
   }

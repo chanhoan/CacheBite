@@ -13,10 +13,11 @@ use crate::{
     store::LogicalPosition,
     window::{
         fit_keeping_anchor, place_toward_center, relayout_keeping_anchor, snap_to_corner,
-        HorizontalSide, NativeCommand, Rect, Size, VerticalSide, PLACEMENT_MARGIN,
+        HorizontalSide, NativeCommand, Placement, Rect, Size, VerticalSide, PLACEMENT_MARGIN,
     },
 };
 
+const PANEL_WIDTH_LOGICAL: f64 = 340.0;
 /// Gap between Bite (or the tray icon) and the popover, in logical pixels.
 const PANEL_ANCHOR_GAP_LOGICAL: f64 = 12.0;
 /// Distance from a work-area edge inside which a dropped Full widget docks
@@ -110,47 +111,80 @@ pub(crate) fn position_panel(
         Some(tray) => overlay.monitor_from_point(tray.x, tray.y),
         None => overlay.current_monitor(),
     };
-    let (Ok(Some(monitor)), Ok(panel_size)) = (monitor, panel.outer_size()) else {
+    let Ok(Some(monitor)) = monitor else {
+        if let Some(height) = anchor_state.panel_height {
+            panel
+                .set_size(tauri::LogicalSize::new(PANEL_WIDTH_LOGICAL, height))
+                .map_err(|_| IpcError::PanelUnavailable)?;
+        }
         return Ok(());
     };
+    let panel_size = panel.inner_size().map_err(|_| IpcError::PanelUnavailable)?;
     let scale = usable_scale(monitor.scale_factor());
-    let anchor = match anchor_state.tray {
-        Some(tray) => tray,
+    let panel_scale = usable_scale(panel.scale_factor().unwrap_or(scale));
+    let (anchor, avoid) = match anchor_state.tray {
+        Some(tray) => (tray, None),
         None => {
             let Some(window) = window_rect(overlay) else {
                 return Ok(());
             };
-            bite_on_screen(window, anchor_state.bite, scale)
+            (
+                bite_on_screen(window, anchor_state.bite, scale),
+                Some(window),
+            )
         }
     };
-    let current_height = f64::from(panel_size.height);
+    let current_height = f64::from(panel_size.height) * scale / panel_scale;
     let requested = Size {
-        width: f64::from(panel_size.width),
+        width: (PANEL_WIDTH_LOGICAL * scale).round(),
         height: requested_height(anchor_state.panel_height, current_height, scale),
     };
-    let placed = place_toward_center(
-        anchor,
-        requested,
-        usable_area(&monitor),
-        PANEL_ANCHOR_GAP_LOGICAL * scale,
-        PLACEMENT_MARGIN * scale,
-    );
-    if (placed.rect.height - current_height).abs() >= 1.0 {
-        // Cut to a short work area (the popover scrolls), or grown back to
-        // the natural height once there is room again.
+    let placed = place_panel(anchor, avoid, requested, usable_area(&monitor), scale);
+    // Use logical client dimensions so crossing monitors scales the panel
+    // once and Windows frame insets never feed back into the next size.
+    let size = tauri::LogicalSize::new(PANEL_WIDTH_LOGICAL, placed.rect.height / scale);
+    if size.to_physical::<u32>(panel_scale) != panel_size {
         panel
-            .set_size(tauri::PhysicalSize::new(
-                placed.rect.width.round() as u32,
-                placed.rect.height.round() as u32,
-            ))
+            .set_size(size)
             .map_err(|_| IpcError::PanelUnavailable)?;
     }
-    panel
-        .set_position(tauri::PhysicalPosition::new(
-            placed.rect.x.round() as i32,
-            placed.rect.y.round() as i32,
-        ))
-        .map_err(|_| IpcError::PanelUnavailable)
+    let position =
+        tauri::PhysicalPosition::new(placed.rect.x.round() as i32, placed.rect.y.round() as i32);
+    if panel.outer_position().ok() != Some(position) {
+        panel
+            .set_position(position)
+            .map_err(|_| IpcError::PanelUnavailable)?;
+    }
+    Ok(())
+}
+
+fn place_panel(anchor: Rect, avoid: Option<Rect>, size: Size, area: Rect, scale: f64) -> Placement {
+    let place = |anchor| {
+        place_toward_center(
+            anchor,
+            size,
+            area,
+            PANEL_ANCHOR_GAP_LOGICAL * scale,
+            PLACEMENT_MARGIN * scale,
+        )
+    };
+    let placed = place(anchor);
+    match avoid {
+        Some(window)
+            if placed.rect.x < window.x + window.width
+                && placed.rect.x + placed.rect.width > window.x
+                && placed.rect.y < window.y + window.height
+                && placed.rect.y + placed.rect.height > window.y =>
+        {
+            // Clear the widget horizontally while keeping Bite's vertical anchor.
+            place(Rect {
+                x: window.x,
+                width: window.width,
+                ..anchor
+            })
+        }
+        _ => placed,
+    }
 }
 
 /// The popover height to place, in physical pixels: the content's natural
@@ -362,6 +396,39 @@ mod tests {
             }
         );
         assert_eq!(bite_on_screen(window, None, 1.5), window);
+    }
+
+    #[test]
+    fn a_panel_clears_the_widget_without_losing_bites_vertical_anchor() {
+        let area = Rect {
+            x: -1920.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1040.0,
+        };
+        let widget = Rect {
+            x: -633.0,
+            y: 172.0,
+            width: 240.0,
+            height: 238.0,
+        };
+        let bite = Rect {
+            x: -463.0,
+            y: 172.0,
+            width: 48.0,
+            height: 48.0,
+        };
+        let size = Size {
+            width: 340.0,
+            height: 511.0,
+        };
+        let panel = place_panel(bite, Some(widget), size, area, 1.0);
+        assert_eq!(panel.rect.x + panel.rect.width, widget.x - 12.0);
+        assert_eq!(panel.rect.y, bite.y);
+        assert_eq!(
+            place_panel(bite, Some(bite), size, area, 1.0),
+            place_panel(bite, None, size, area, 1.0),
+        );
     }
 
     #[test]

@@ -147,7 +147,7 @@ ProviderUiSnapshot = ProviderUsageSnapshot +
 - 캡슐: tightest 숫자 + `{name} · {window}` / `{left|used} · resets in {time}`. provider가 2개 이상이면 provider별 점(최악 심각도, 데이터 없으면 회색).
 - 상태별 대체 문구: 갱신 중 `Refreshing…`(스피너), 리셋 직후 4초 `{name} {window} reset` / `full again · just now`, 휴식 `All limits fine` / `Bite is napping`, 첫 실행 `Checking…`(스피너), 데이터 없음(E2) 첫 provider 상태 / `Open for details`(스피너 없음).
 - 카드(호버·클릭·D1 자동 펼침): 52 + 2 + 300 = 354 px. provider별 미터와 호스트 요약. 제목은 `{lead} is almost out`(≥90%) / `is getting low`(≥70%) / `Plenty left`, 데이터 없음이면 캡슐과 같은 제목.
-- 포인터가 떠나면 6초 뒤 접힌다. 클릭으로 고정한 카드는 다시 클릭할 때까지 열려 있다.
+- 호버로 펼친 카드는 포인터가 떠나면 350ms 뒤 접힌다. 클릭으로 고정한 카드는 다시 클릭할 때까지 열려 있다.
 
 ### 4.2 Full
 

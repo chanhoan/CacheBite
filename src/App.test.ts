@@ -257,7 +257,7 @@ describe('overlay window', () => {
     await waitFor(() => expect(gateway.getHostMetrics).toHaveBeenCalled());
   });
 
-  it('opens the card on hover and collapses six seconds after the pointer leaves', async () => {
+  it('keeps the card open across a brief pointer gap and closes after leaving', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { gateway } = fixture({ selectedProviders: ['claude', 'codex'] });
     renderApp(gateway);
@@ -271,9 +271,15 @@ describe('overlay window', () => {
     expect(screen.getByText('RAM')).toBeTruthy();
 
     await fireEvent.pointerLeave(stage);
-    await vi.advanceTimersByTimeAsync(5_900);
+    await vi.advanceTimersByTimeAsync(150);
+    await fireEvent.pointerEnter(stage);
+    await vi.advanceTimersByTimeAsync(400);
     expect(screen.queryByText('Claude weekly is getting low')).toBeTruthy();
-    await vi.advanceTimersByTimeAsync(200);
+
+    await fireEvent.pointerLeave(stage);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(screen.queryByText('Claude weekly is getting low')).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(150);
     await waitFor(() =>
       expect(screen.queryByText('Claude weekly is getting low')).toBeNull(),
     );

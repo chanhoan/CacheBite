@@ -720,6 +720,7 @@
   main.panel {
     display: block;
     max-height: 100vh;
+    border-radius: 24px;
     overflow-y: auto;
   }
   .status {

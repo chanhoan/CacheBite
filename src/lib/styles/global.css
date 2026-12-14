@@ -48,8 +48,6 @@ code {
 /* The popover material (Popover `.pop-l/.pop-d`). */
 .pop {
   background: var(--cb-pop-bg);
-  backdrop-filter: var(--cb-pop-filter);
-  -webkit-backdrop-filter: var(--cb-pop-filter);
   border: 0.5px solid var(--cb-pop-border);
   box-shadow: var(--cb-pop-shadow);
 }

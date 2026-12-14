@@ -25,9 +25,6 @@ pub const PROVIDER_STATE_EVENT: &str = "provider-state";
 /// the popover's button — can show Bite nibbling and spin the tray.
 pub const PROVIDER_REFRESHING_EVENT: &str = "provider-refreshing";
 
-/// Fixed popover width in logical pixels (Popover artboard: "340 wide, height
-/// follows content").
-const PANEL_WIDTH_LOGICAL: f64 = 340.0;
 /// How long `toggle_panel` waits for the renderer to report its measured height
 /// before revealing the panel anyway. A single misplaced frame beats a panel
 /// that never appears because the renderer failed to measure.
@@ -623,9 +620,6 @@ pub fn resize_panel(
     let panel = app
         .get_webview_window("panel")
         .ok_or(IpcError::PanelUnavailable)?;
-    panel
-        .set_size(tauri::LogicalSize::new(PANEL_WIDTH_LOGICAL, height.ceil()))
-        .map_err(|_| IpcError::PanelUnavailable)?;
     let overlay = app
         .get_webview_window("overlay")
         .ok_or(IpcError::PanelUnavailable)?;

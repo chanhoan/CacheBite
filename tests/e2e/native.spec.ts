@@ -516,6 +516,48 @@ describe(`CacheBite native ${expectedMode} composition smoke`, () => {
       });
     });
 
+    for (const style of ['full', 'compact', 'minimal'] as const) {
+      it(`keeps a height-clamped panel in place on Windows in ${style} style`, async function () {
+        if (process.platform !== 'win32') this.skip();
+
+        await withSettings(
+          { desktop_style: style, bite_wander: false },
+          async () => {
+            await showPanelFromOverlayWindow();
+            await $('.popover').waitForExist();
+            const naturalHeight = await browser.execute(() =>
+              Math.ceil(
+                document.querySelector('.content')!.getBoundingClientRect()
+                  .height,
+              ),
+            );
+            const tallHeight = await browser.execute(
+              () => screen.availHeight * 2,
+            );
+            const resize = async (height: number) =>
+              resolved(
+                await invokeFromCurrentWindow('resize_panel', { height }),
+                'resize_panel',
+              );
+
+            try {
+              await resize(tallHeight);
+              const initial = await browser.getWindowRect();
+              for (let cycle = 0; cycle < 3; cycle += 1) {
+                await $('button[aria-label="Close"]').click();
+                await waitForPanelVisibility(false);
+                await showPanelFromOverlayWindow();
+                expect(await browser.getWindowRect()).toEqual(initial);
+              }
+            } finally {
+              await resize(naturalHeight);
+              await hidePanelFromPanelWindow();
+            }
+          },
+        );
+      });
+    }
+
     const readUpdateState = async () =>
       resolved(
         await invokeFromCurrentWindow<NativeUpdateState>('get_update_state'),

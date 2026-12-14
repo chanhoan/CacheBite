@@ -13,7 +13,7 @@ describe('desktop content security policy', () => {
     );
   });
 
-  it('keeps the overlay transparent, undecorated, and shadowless', () => {
+  it('lets the renderer draw the overlay and panel surfaces', () => {
     const config = JSON.parse(
       readFileSync(resolve('src-tauri/tauri.conf.json'), 'utf8'),
     );
@@ -39,8 +39,9 @@ describe('desktop content security policy', () => {
       transparent: true,
       decorations: false,
       resizable: false,
+      shadow: false,
     });
-    expect(panel?.shadow).not.toBe(false);
+    expect(panel).not.toHaveProperty('windowEffects');
   });
 
   it('contains no platform-specific panel style branches', () => {

@@ -201,7 +201,7 @@ describe('CacheBite v2 popover', () => {
     await $('.popover').waitForDisplayed();
     const original = await browser.getWindowSize();
     try {
-      await browser.setWindowSize(420, 200);
+      await browser.setWindowSize(340, 200);
       const sizes = await browser.execute(() => ({
         content: document.querySelector('.content')!.getBoundingClientRect()
           .height,
@@ -209,10 +209,22 @@ describe('CacheBite v2 popover', () => {
         scrolls:
           document.querySelector('main')!.scrollHeight >
           document.querySelector('main')!.clientHeight,
+        scrollsSideways:
+          document.querySelector('main')!.scrollWidth >
+          document.querySelector('main')!.clientWidth,
       }));
       expect(sizes.content).toBeGreaterThan(500);
       expect(sizes.view).toBeLessThan(sizes.content);
       expect(sizes.scrolls).toBe(true);
+      expect(sizes.scrollsSideways).toBe(false);
+      await $('button=Settings').click();
+      await expect($('.settings')).toExist();
+      expect(
+        await browser.execute(() => {
+          const main = document.querySelector('main')!;
+          return main.scrollWidth > main.clientWidth;
+        }),
+      ).toBe(false);
     } finally {
       await browser.setWindowSize(original.width, original.height);
     }
@@ -227,5 +239,32 @@ describe('CacheBite v2 popover', () => {
     await expect($('[role="switch"][aria-label="Show Antigravity"]')).toExist();
     await $('button=‹ Back').click();
     await expect($('.popover')).toBeDisplayed();
+  });
+
+  it('keeps desktop contents from showing through the panel surface', async () => {
+    await panel();
+    await $('.popover').waitForDisplayed();
+    const backgroundAlpha = async (selector: string, theme: 'light' | 'dark') =>
+      browser.execute(
+        (css, mode) => {
+          document.documentElement.dataset.theme = mode;
+          const surface = document.querySelector(css)!;
+          const pixel = document.createElement('canvas').getContext('2d')!;
+          pixel.fillStyle = getComputedStyle(surface).backgroundColor;
+          pixel.fillRect(0, 0, 1, 1);
+          return pixel.getImageData(0, 0, 1, 1).data[3];
+        },
+        selector,
+        theme,
+      );
+
+    for (const theme of ['light', 'dark'] as const) {
+      expect(await backgroundAlpha('.popover', theme)).toBe(255);
+    }
+    await $('button=Settings').click();
+    await $('.settings').waitForDisplayed();
+    for (const theme of ['light', 'dark'] as const) {
+      expect(await backgroundAlpha('.settings', theme)).toBe(255);
+    }
   });
 });
