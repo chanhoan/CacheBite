@@ -42,11 +42,7 @@
         "decorations": false,
         "alwaysOnTop": true,
         "resizable": false,
-        "windowEffects": {
-          "effects": ["acrylic", "popover"],
-          "radius": 24,
-          "state": "active"
-        }
+        "shadow": false
       }
     ]
   },

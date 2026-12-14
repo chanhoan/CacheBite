@@ -672,6 +672,26 @@ fn follow_overlay_with_panel(app: &tauri::AppHandle) {
     let Some(overlay) = app.get_webview_window("overlay") else {
         return;
     };
+    #[cfg(windows)]
+    if let Some(panel) = app.get_webview_window("panel") {
+        use windows_sys::Win32::{
+            Foundation::{GetLastError, SetLastError},
+            UI::WindowsAndMessaging::{SetWindowLongPtrW, GWLP_HWNDPARENT},
+        };
+
+        if let (Ok(panel), Ok(overlay)) = (panel.hwnd(), overlay.hwnd()) {
+            // SAFETY: Both HWNDs belong to this app and are live during setup.
+            // The owner keeps the popover above the pet even on narrow screens.
+            unsafe {
+                SetLastError(0);
+                if SetWindowLongPtrW(panel.0, GWLP_HWNDPARENT, overlay.0 as isize) == 0
+                    && GetLastError() != 0
+                {
+                    eprintln!("failed to set the popover's owner");
+                }
+            }
+        }
+    }
     let handle = app.clone();
     overlay.on_window_event(move |event| {
         if !matches!(

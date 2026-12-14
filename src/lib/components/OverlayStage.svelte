@@ -104,8 +104,8 @@
 
   /** "After a reset the capsule turns green for 4 seconds." */
   const RESET_MOMENT_MS = 4_000;
-  /** "펼침은 6초 뒤 접힘 (마우스가 위에 있으면 유지)" */
-  const COLLAPSE_AFTER_MS = 6_000;
+  // Allow the pointer to cross the gap between Bite and the card.
+  const HOVER_COLLAPSE_DELAY_MS = 350;
   const IDLE_CHECK_MS = 30_000;
   const SHELF_WIDTH = [220, 240, 360] as const;
 
@@ -496,7 +496,7 @@
 
   function hoverEnd() {
     cancel(collapseTimer);
-    collapseTimer = later(() => (hovered = false), COLLAPSE_AFTER_MS);
+    collapseTimer = later(() => (hovered = false), HOVER_COLLAPSE_DELAY_MS);
   }
 
   onDestroy(() => {
