@@ -19,6 +19,7 @@ import type {
  * artboard and compared value for value. Query parameters pick the variant:
  *
  * - `providers=1|2|3` — how many are selected, in Claude, Codex, Antigravity order
+ * - `order=codex,claude,...` — explicit provider selection order (overrides `providers`)
  * - `scenario=healthy|calm|mixed|offline|loading`
  * - `style=compact|full|minimal`, `displayAs=remaining|used`
  *
@@ -52,6 +53,18 @@ const scenario = (): Scenario =>
 const selectionSize = (): 1 | 2 | 3 => {
   const count = Number(query().get('providers'));
   return count === 1 || count === 2 ? count : 3;
+};
+
+const selectedOrder = (): ProviderSelection => {
+  const raw = query().get('order');
+  if (raw) {
+    const parsed = raw
+      .split(',')
+      .filter((entry): entry is Provider => ORDER.includes(entry as Provider))
+      .filter((entry, index, list) => list.indexOf(entry) === index);
+    if (parsed.length > 0) return parsed as unknown as ProviderSelection;
+  }
+  return ORDER.slice(0, selectionSize()) as unknown as ProviderSelection;
 };
 
 const inMinutes = (minutes: number): string =>
@@ -175,10 +188,7 @@ export const fixtureProviderState = (
 
 const fixtureSettings = (): AppSettings => ({
   schemaVersion: 8,
-  selectedProviders: ORDER.slice(
-    0,
-    selectionSize(),
-  ) as unknown as ProviderSelection,
+  selectedProviders: selectedOrder(),
   selectedPetId: 'bite',
   bubblesEnabled: true,
   startAtLogin: false,

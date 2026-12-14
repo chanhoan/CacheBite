@@ -279,7 +279,7 @@
     const current = mood;
     if (dragging) return;
     untrack(() => {
-      const wasAsleep = previousMood === 'sleep';
+      const wasAsleep = previousMood === null || previousMood === 'sleep';
       previousMood = current;
       if (current === 'critical') play('critical');
       else if (current === 'warn') play('warn');
@@ -386,7 +386,7 @@
     return () => observer.disconnect();
   });
 
-  // Minimal mirrors the tightest limit into the tray (decision D2).
+  // Minimal mirrors the main limit into the tray (decision D2).
   let lastTray = '';
   $effect(() => {
     if (desktopStyle !== 'minimal') {

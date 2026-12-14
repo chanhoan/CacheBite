@@ -11,8 +11,8 @@
 
 | 결정 | 내용 |
 | --- | --- |
-| provider 선택 | Claude·Codex·Antigravity 중 **1~3개를 순서대로** 선택한다(빈 선택 불가). 모든 표면이 선택한 provider를 전부 보여 준다. 주/부 provider 구분은 없다. 알림만 첫 번째 provider 기준이다(§7). |
-| 상태 구조 | **이중 축.** 5시간 창과 주간 창이 각각 독립 심각도를 가진다. 표면이 하나만 보여 줄 때는 **가장 빠듯한 한도(tightest)** 를 쓴다. |
+| provider 선택 | Claude·Codex·Antigravity 중 **1~3개를 순서대로** 선택한다(빈 선택 불가). Settings에서 드래그 또는 `Alt/Option + ↑ ↓`로 정한 **첫 번째(최상단) provider**가 메인 한도다. Compact 캡슐·Minimal(빛·배지·트레이)·Bite 무드·알림(§7)이 이 첫 provider를 따르며, 데이터가 없으면 하위 provider로 대체하지 않고 첫 provider 상태를 그대로 표시한다. |
+| 상태 구조 | **이중 축.** 5시간 창과 주간 창이 각각 독립 심각도를 가진다. 한 provider 안에서는 더 빠듯한 창(동률이면 주간)을 쓴다. 여러 provider를 함께 보여 주는 Compact 확장 카드 헤더·팝오버 헤더·D1 자동 펼침은 선택한 provider 전체의 **가장 빠듯한 한도(tightest)** 를 쓴다. |
 | 색과 숫자 | 색은 항상 **쓴 비율**, 숫자는 `display_as`(남은/쓴 비율). 표시 선호는 수집·갱신·알림에 닿지 않는다. |
 | Desktop style | Compact·Full·Minimal 세 가지(§4). 팝오버는 세 스타일이 함께 쓴다(§5). |
 | D1 자동 펼침 | 한도가 80%·90%를 처음 넘으면 Compact 카드가 6초 펼쳐진다. |
@@ -38,7 +38,7 @@ PetUiState
 
 - `system`이 `active`가 아니면 숫자 대신 상태 안내를 표시한다(§5).
 - `session_sev`, `weekly_sev`는 그 provider의 스냅샷에서 산출한다.
-- Bite의 무드는 provider별 값이 아니라 **선택한 provider 전체의 tightest** 한도로 정한다(§4.5). 데이터가 하나도 없으면 `sleep`.
+- Bite의 무드는 **첫 번째(최상단)로 선택한 provider의 더 빠듯한 창(`primaryLimit`)** 으로 정한다(§4.5). 최상단 provider에 데이터가 없으면 하위 provider로 대체하지 않고 `sleep`.
 
 ### 1.2 시스템 상태 목록과 의미
 
@@ -133,7 +133,8 @@ ProviderUiSnapshot = ProviderUsageSnapshot +
 
 | 표면 | 규칙 |
 | --- | --- |
-| Compact 캡슐·Minimal 배지·트레이 | 모든 provider·창 중 **쓴 비율이 가장 큰 한도** 하나. 동률이면 앞선 provider |
+| Compact 캡슐·Minimal 배지·트레이 | **첫 번째(최상단) 선택 provider**의 두 창 중 쓴 비율이 큰 한도(동률이면 주간). 최상단에 숫자가 없으면 하위 provider로 대체하지 않고 그 상태를 표시 |
+| Compact 카드 헤더·팝오버 헤더·D1 자동 펼침 | 모든 선택 provider·창 중 **쓴 비율이 가장 큰 한도(`tightest`)** 하나. 동률이면 앞선 provider |
 | Compact 카드·Full 열·팝오버 타일 | 둘 다 표시. 큰 숫자는 그 provider의 더 빠듯한 창(동률이면 주간) |
 | 한 줄 표면 (말풍선, 이후 버전의 OS 알림) | 심각도가 높은 창 우선 → 동률이면 **5시간 창 우선** (더 빨리 변하고 즉시 행동 가능하므로) |
 
@@ -144,8 +145,8 @@ ProviderUiSnapshot = ProviderUsageSnapshot +
 ### 4.1 Compact
 
 - Bite(52 px) 옆 유리 캡슐. 캡슐은 Bite의 화면 중앙 쪽에 선다.
-- 캡슐: tightest 숫자 + `{name} · {window}` / `{left|used} · resets in {time}`. provider가 2개 이상이면 provider별 점(최악 심각도, 데이터 없으면 회색).
-- 상태별 대체 문구: 갱신 중 `Refreshing…`(스피너), 리셋 직후 4초 `{name} {window} reset` / `full again · just now`, 휴식 `All limits fine` / `Bite is napping`, 첫 실행 `Checking…`(스피너), 데이터 없음(E2) 첫 provider 상태 / `Open for details`(스피너 없음).
+- 캡슐: 최상단 provider(`primaryLimit`) 숫자 + `{name} · {window}` / `{left|used} · resets in {time}`(aria `Main limit: …`). 최상단 provider가 stale/offline일 때만 숫자를 흐린다. provider가 2개 이상이면 provider별 점(최악 심각도, 데이터 없으면 회색).
+- 상태별 대체 문구: 갱신 중 `Refreshing…`(스피너), 리셋 직후 4초 `{name} {window} reset` / `full again · just now`, 휴식 `All limits fine` / `Bite is napping`, 최상단 로딩 중 `Checking…`(스피너), 최상단 데이터 없음(E2) 최상단 provider 상태 / `Open for details`(스피너 없음).
 - 카드(호버·클릭·D1 자동 펼침): 52 + 2 + 300 = 354 px. provider별 미터와 호스트 요약. 제목은 `{lead} is almost out`(≥90%) / `is getting low`(≥70%) / `Plenty left`, 데이터 없음이면 캡슐과 같은 제목.
 - 호버로 펼친 카드는 포인터가 떠나면 350ms 뒤 접힌다. 클릭으로 고정한 카드는 다시 클릭할 때까지 열려 있다.
 
@@ -158,7 +159,7 @@ ProviderUiSnapshot = ProviderUsageSnapshot +
 
 ### 4.3 Minimal
 
-- Bite(76 px)가 240 × 120 px 빛 안에 선다. 빛 색 = tightest 심각도, 리셋 직후 `reset`.
+- Bite(76 px)가 240 × 120 px 빛 안에 선다. 빛 색 = 최상단 provider(`primaryLimit`) 심각도, 리셋 직후 `reset`. 최상단 provider가 stale/offline일 때만 빛을 흐리고, 숫자가 없으면 빛·배지·트레이를 비운다.
 - 배지는 한도가 **70% 이상 쓰였을 때만** 숫자를 보인다.
 - 트레이(D2)가 같은 숫자를 비춘다. 트레이 클릭은 아이콘 옆에서 팝오버를 토글한다.
 
@@ -175,8 +176,8 @@ ProviderUiSnapshot = ProviderUsageSnapshot +
 States 아트보드 "How a clip is picked" 순서를 따른다(`motion/biteMotion.ts`).
 
 1. 클릭·드래그 → `click`·`drag` 즉시.
-2. 어떤 한도든 ≥ 90% → `critical` 반복. 무작위 없음.
-3. ≥ 70% → `warn` 반복, 가끔 `sit`.
+2. 최상단 provider 한도가 ≥ 90% → `critical` 반복. 무작위 없음.
+3. 최상단 provider 한도가 ≥ 70% → `warn` 반복, 가끔 `sit`.
 4. 갱신 → `nibble`, 리셋 → `happy` 한 번.
 5. 그 밖에는 8–20초마다 가중 무작위: idle 35, sit 15, sleep 15, walk_left 10, walk_right 10, nibble 10, happy 5.
 6. 5분 입력 없음 → 포인터가 움직일 때까지 `sleep`. 데이터가 없으면 처음부터 `sleep`.
@@ -286,9 +287,10 @@ States 아트보드 "How a clip is picked" 순서를 따른다(`motion/biteMotio
 
 ## 10. 검증 기준
 
-- 모델: §1.3 경계값(69/70, 89/90), tightest·동률, 표면별 문구(데이터 없음 E2 포함) — `state/usageModel.test.ts`
+- 모델: §1.3 경계값(69/70, 89/90), `primaryLimit`(최상단 고정·비폴백)·`tightest`·동률, 표면별 문구(데이터 없음 E2 포함) — `state/usageModel.test.ts`
+- 재정렬 정책: 포인터 드래그 임계값·중앙선 판정·경계 클램핑·`Alt + ↑ ↓` 키 매핑 — `interaction/providerReorder.test.ts`
 - 전환표: §2.2 모든 (상태 × 이벤트) 셀 — `state/domain.test.ts`
 - 모션: 클립 우선순위, 벽 쪽 걷기 제외, 최소 걷기 거리, 홈 존 — `motion/biteMotion.test.ts`
 - 배치: `place_toward_center`, `fit_keeping_anchor`, `snap_to_corner` — `src-tauri/src/window/tests.rs`
-- 렌더러 E2E(`tests/e2e/renderer.spec.ts`): 스타일 3종 × provider 1/2/3, Compact 카드 354 px, 오프라인 흐림, 첫 실행, Minimal 배지, 한국어 줄바꿈, 팝오버 5상태와 래칫 방지
+- 렌더러 E2E(`tests/e2e/renderer.spec.ts`): 스타일 3종 × provider 1/2/3, Compact 카드 354 px, 최상단 provider 고정(Compact·Minimal)과 카드 tightest 헤더, Settings 포인터 드래그·`Alt + ↑` 연속 재정렬, 오프라인 흐림, 첫 실행, Minimal 배지, 한국어 줄바꿈, 팝오버 5상태와 래칫 방지
 - 네이티브 E2E(`tests/e2e/native.spec.ts`): 오버레이 시작, 창별 권한 양방향, `fit_overlay`·`update_tray` 입력 검증, provider 1/2/3 캡슐·타일, Full·Minimal 크기, Settings 업데이트 상태, credential-free production 구성
