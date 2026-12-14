@@ -478,10 +478,13 @@
             class="row link"
             onclick={() => (choosingGroup = true)}
           >
-            <span class="text indent nowrap">Model group</span>
-            <span class="value nowrap"
-              >{settings.antigravityGroup ?? groups[0] ?? '—'} ›</span
-            >
+            <span class="two-line indent group-choice">
+              <span class="text">Model group</span>
+              <span class="hint group-value"
+                >{settings.antigravityGroup ?? groups[0] ?? '—'}</span
+              >
+            </span>
+            <span class="chevron" aria-hidden="true">›</span>
           </button>
         {/if}
       </div>
@@ -586,14 +589,16 @@
           <span class="text">Show / hide</span>
           <span class="kbd nowrap">{hotkeyLabel}</span>
         </div>
-        <div class="row">
+        <div class="row" class:version-update={updateInstallable}>
           <span class="text nowrap">Version {version}</span>
           {#if updateInstallable}
-            <button type="button" class="value update" onclick={onInstallUpdate}
-              >{updateLine}</button
+            <button
+              type="button"
+              class="value update nowrap"
+              onclick={onInstallUpdate}>{updateLine}</button
             >
           {:else}
-            <span class="value">{updateLine}</span>
+            <span class="value nowrap">{updateLine}</span>
           {/if}
         </div>
       </div>
@@ -675,6 +680,19 @@
   .row.link {
     cursor: pointer;
   }
+  .row.choice {
+    padding: 8px 14px;
+  }
+  .row.choice .text {
+    min-width: 0;
+  }
+  .row.version-update {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 2px;
+    padding: 8px 14px;
+  }
   .row.provider.reorderable {
     cursor: grab;
     user-select: none;
@@ -708,8 +726,11 @@
   .text {
     font-size: 14px;
   }
+  .text.nowrap {
+    flex-shrink: 0;
+  }
   .indent {
-    padding-left: 40px;
+    padding-left: 36px;
   }
   .nowrap {
     white-space: nowrap;
@@ -717,12 +738,30 @@
   .two-line {
     display: flex;
     flex-direction: column;
-    padding: 7px 0;
+    padding-block: 7px;
     line-height: 1.25;
+  }
+  .group-choice {
+    flex: 1;
+    min-width: 0;
+    gap: 1px;
   }
   .hint {
     font-size: 11px;
     color: var(--cb-secondary);
+  }
+  .group-value {
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .chevron {
+    margin-left: auto;
+    flex-shrink: 0;
+    color: var(--cb-secondary);
+    font-size: 15px;
+    line-height: 1;
   }
   .handle {
     padding: 0;
@@ -744,18 +783,35 @@
   }
   .value {
     margin-left: auto;
+    min-width: 0;
+    padding: 0;
     border: 0;
     background: transparent;
     color: var(--cb-secondary);
     font: inherit;
     font-size: 13px;
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .value.update {
+    margin-left: 0;
+    max-width: 100%;
     color: var(--cb-accent);
+    text-align: left;
     cursor: pointer;
+  }
+  .value.update:hover {
+    text-decoration: underline;
+  }
+  .value.update:focus-visible {
+    outline: 2px solid var(--cb-accent);
+    outline-offset: 2px;
+    border-radius: 4px;
   }
   .check {
     margin-left: auto;
+    flex-shrink: 0;
     color: var(--cb-accent);
     font-size: 15px;
   }

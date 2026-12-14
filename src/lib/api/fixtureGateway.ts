@@ -22,6 +22,7 @@ import type {
  * - `order=codex,claude,...` — explicit provider selection order (overrides `providers`)
  * - `scenario=healthy|calm|mixed|offline|loading`
  * - `style=compact|full|minimal`, `displayAs=remaining|used`
+ * - `update=up_to_date|available` — Settings version-row update status
  *
  * Defaults (`3`, `healthy`, `compact`, `remaining`) are the artifact's defaults.
  */
@@ -279,10 +280,20 @@ export const rendererFixtureGateway: AppGateway = {
   resizePanel: async () => undefined,
   hidePanel: async () => undefined,
   quit: async () => undefined,
-  getUpdateState: async () => ({
-    currentVersion: '2.0.0',
-    status: { status: 'up_to_date' },
-  }),
+  getUpdateState: async () =>
+    query().get('update') === 'available'
+      ? {
+          currentVersion: '0.2.0-beta.1',
+          status: {
+            status: 'available',
+            version: '0.2.0-beta.2',
+            notes: null,
+          },
+        }
+      : {
+          currentVersion: '2.0.0',
+          status: { status: 'up_to_date' },
+        },
   listenUpdateState: async () => () => undefined,
   checkForUpdate: async () => undefined,
   installUpdate: async () => undefined,

@@ -147,7 +147,7 @@ ProviderUiSnapshot = ProviderUsageSnapshot +
 - Bite(52 px) 옆 유리 캡슐. 캡슐은 Bite의 화면 중앙 쪽에 선다.
 - 캡슐: 최상단 provider(`primaryLimit`) 숫자 + `{name} · {window}` / `{left|used} · resets in {time}`(aria `Main limit: …`). 최상단 provider가 stale/offline일 때만 숫자를 흐린다. provider가 2개 이상이면 provider별 점(최악 심각도, 데이터 없으면 회색).
 - 상태별 대체 문구: 갱신 중 `Refreshing…`(스피너), 리셋 직후 4초 `{name} {window} reset` / `full again · just now`, 휴식 `All limits fine` / `Bite is napping`, 최상단 로딩 중 `Checking…`(스피너), 최상단 데이터 없음(E2) 최상단 provider 상태 / `Open for details`(스피너 없음).
-- 카드(호버·클릭·D1 자동 펼침): 52 + 2 + 300 = 354 px. provider별 미터와 호스트 요약. 제목은 `{lead} is almost out`(≥90%) / `is getting low`(≥70%) / `Plenty left`, 데이터 없음이면 캡슐과 같은 제목.
+- 카드(호버·클릭·D1 자동 펼침): 보이는 영역 52 + 2 + 300 = 354 px(가로 흔들림 방지를 위해 접힘·펼침 모두 84 + 2 + 300 = 386 px 고정 폭 유지, 빈 여백은 포인터 무시). provider별 미터와 호스트 요약. 제목은 `{lead} is almost out`(≥90%) / `is getting low`(≥70%) / `Plenty left`, 데이터 없음이면 캡슐과 같은 제목.
 - 호버로 펼친 카드는 포인터가 떠나면 350ms 뒤 접힌다. 클릭으로 고정한 카드는 다시 클릭할 때까지 열려 있다.
 
 ### 4.2 Full

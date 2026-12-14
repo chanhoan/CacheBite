@@ -287,6 +287,66 @@ describe('overlay window', () => {
     );
   });
 
+  it('reveals the Compact card only after fit_overlay settles and reverses mid-close on re-enter', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let resolveFit!: (placement: {
+      horizontal: 'right' | 'left';
+      vertical: 'up' | 'down';
+    }) => void;
+    const { gateway } = fixture({ selectedProviders: ['claude', 'codex'] });
+    vi.mocked(gateway.fitOverlay).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveFit = resolve;
+        }),
+    );
+    renderApp(gateway);
+    await capsule();
+    const stage = document.querySelector('.stage') as HTMLElement;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 354,
+      bottom: 330,
+      width: 354,
+      height: 330,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    await fireEvent.pointerEnter(stage);
+    const card = await screen.findByLabelText('Usage');
+    expect(card.classList).toContain('opening');
+    expect(card.classList).not.toContain('shown');
+
+    await waitFor(() => expect(gateway.fitOverlay).toHaveBeenCalledTimes(1));
+    resolveFit({ horizontal: 'left', vertical: 'down' });
+    // Placement flipped, so the card waits for the relayout fit too before revealing.
+    await waitFor(() => expect(gateway.fitOverlay).toHaveBeenCalledTimes(2));
+    expect(card.classList).toContain('opening');
+    expect(card.classList).not.toContain('shown');
+    resolveFit({ horizontal: 'left', vertical: 'down' });
+    await vi.advanceTimersByTimeAsync(80);
+    await waitFor(() => expect(card.classList).toContain('shown'));
+    expect(card.classList).not.toContain('opening');
+    const main = screen.getByLabelText('CacheBite');
+    expect(main.style.justifyContent).toBe('flex-end');
+    expect(main.style.alignItems).toBe('flex-start');
+
+    // Leaving past the 200 ms grace enters the 150 ms close fade; re-entering
+    // mid-close restores `.shown` without unmounting the card.
+    await fireEvent.pointerLeave(stage);
+    await vi.advanceTimersByTimeAsync(240);
+    expect(card.classList).not.toContain('shown');
+    expect(screen.queryByLabelText('Usage')).toBe(card);
+
+    await fireEvent.pointerEnter(stage);
+    await waitFor(() => expect(card.classList).toContain('shown'));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(screen.queryByLabelText('Usage')).toBe(card);
+  });
+
   it('opens the card for six seconds when the tightest limit passes 80 %', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { gateway, emit } = fixture();
@@ -1524,9 +1584,11 @@ describe('settings', () => {
       currentVersion: '2.0.0',
       status: { status: 'available', version: '2.1.0', notes: null },
     });
-    await fireEvent.click(
-      await screen.findByRole('button', { name: 'Update available — 2.1.0' }),
-    );
+    const updateButton = await screen.findByRole('button', {
+      name: 'Update available — 2.1.0',
+    });
+    expect(updateButton.closest('.row')?.classList).toContain('version-update');
+    await fireEvent.click(updateButton);
     expect(gateway.installUpdate).toHaveBeenCalledOnce();
 
     emitUpdate({
