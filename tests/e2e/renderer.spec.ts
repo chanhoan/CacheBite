@@ -281,6 +281,56 @@ describe('CacheBite v2 overlay', () => {
     });
     expect(await $('section[aria-label="Usage"]').isExisting()).toBe(false);
   });
+
+  it('keeps overlay glass dense yet translucent without outer shadow bleed', async () => {
+    const inspectGlass = async (selector: string, theme: 'light' | 'dark') =>
+      browser.execute(
+        (css, mode) => {
+          document.documentElement.dataset.theme = mode;
+          const surface = document.querySelector(css)!;
+          const style = getComputedStyle(surface);
+          const pixel = document.createElement('canvas').getContext('2d')!;
+          pixel.fillStyle = style.backgroundColor;
+          pixel.fillRect(0, 0, 1, 1);
+          const shadows =
+            style.boxShadow === 'none'
+              ? []
+              : style.boxShadow
+                  .split(/,(?![^(]*\))/)
+                  .map((part) => part.trim());
+          return {
+            alpha: pixel.getImageData(0, 0, 1, 1).data[3],
+            outerShadows: shadows.filter((part) => !part.includes('inset')),
+          };
+        },
+        selector,
+        theme,
+      );
+
+    await overlay('style=compact&providers=3');
+    await $('.capsule.glass').waitForDisplayed();
+    for (const theme of ['light', 'dark'] as const) {
+      const { alpha, outerShadows } = await inspectGlass(
+        '.capsule.glass',
+        theme,
+      );
+      expect(alpha).toBeGreaterThanOrEqual(214);
+      expect(alpha).toBeLessThan(255);
+      expect(outerShadows).toEqual([]);
+    }
+
+    await overlay('style=full&providers=3');
+    await $('.shelf .glass').waitForDisplayed();
+    for (const theme of ['light', 'dark'] as const) {
+      const { alpha, outerShadows } = await inspectGlass(
+        '.shelf .glass',
+        theme,
+      );
+      expect(alpha).toBeGreaterThanOrEqual(214);
+      expect(alpha).toBeLessThan(255);
+      expect(outerShadows).toEqual([]);
+    }
+  });
 });
 
 describe('CacheBite v2 popover', () => {

@@ -25,11 +25,10 @@
   --cb-tile: rgb(255 255 255 / 72%);
   --cb-chip: rgb(0 0 0 / 6%);
   --cb-accent: #0066cc;
-  --cb-glass-bg: rgb(255 255 255 / 62%);
+  --cb-glass-bg: rgb(248 248 250 / 88%);
   --cb-glass-filter: blur(30px) saturate(180%);
-  --cb-glass-border: rgb(255 255 255 / 75%);
-  --cb-glass-shadow:
-    0 10px 36px rgb(0 0 0 / 12%), inset 0 1px 0 rgb(255 255 255 / 60%);
+  --cb-glass-border: rgb(60 60 67 / 14%);
+  --cb-glass-shadow: inset 0 1px 0 rgb(255 255 255 / 85%);
   --cb-pop-bg: #f6f6f8;
   --cb-pop-border: rgb(255 255 255 / 80%);
   --cb-pop-shadow: 0 18px 50px rgb(0 0 0 / 16%);
@@ -63,11 +62,10 @@
     --cb-nodata: #636366;
     --cb-tile: rgb(255 255 255 / 7%);
     --cb-chip: rgb(255 255 255 / 10%);
-    --cb-glass-bg: rgb(40 40 44 / 58%);
+    --cb-glass-bg: rgb(36 36 40 / 86%);
     --cb-glass-filter: blur(30px) saturate(170%);
-    --cb-glass-border: rgb(255 255 255 / 14%);
-    --cb-glass-shadow:
-      0 12px 40px rgb(0 0 0 / 40%), inset 0 1px 0 rgb(255 255 255 / 8%);
+    --cb-glass-border: rgb(255 255 255 / 18%);
+    --cb-glass-shadow: inset 0 1px 0 rgb(255 255 255 / 12%);
     --cb-pop-bg: #242428;
     --cb-pop-border: rgb(255 255 255 / 14%);
     --cb-pop-shadow: 0 18px 50px rgb(0 0 0 / 45%);
@@ -92,11 +90,10 @@
   --cb-nodata: #636366;
   --cb-tile: rgb(255 255 255 / 7%);
   --cb-chip: rgb(255 255 255 / 10%);
-  --cb-glass-bg: rgb(40 40 44 / 58%);
+  --cb-glass-bg: rgb(36 36 40 / 86%);
   --cb-glass-filter: blur(30px) saturate(170%);
-  --cb-glass-border: rgb(255 255 255 / 14%);
-  --cb-glass-shadow:
-    0 12px 40px rgb(0 0 0 / 40%), inset 0 1px 0 rgb(255 255 255 / 8%);
+  --cb-glass-border: rgb(255 255 255 / 18%);
+  --cb-glass-shadow: inset 0 1px 0 rgb(255 255 255 / 12%);
   --cb-pop-bg: #242428;
   --cb-pop-border: rgb(255 255 255 / 14%);
   --cb-pop-shadow: 0 18px 50px rgb(0 0 0 / 45%);
