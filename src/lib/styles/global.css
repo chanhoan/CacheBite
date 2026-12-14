@@ -8,8 +8,12 @@ body,
   margin: 0;
 }
 
+html,
 body {
   background: transparent;
+}
+
+body {
   color: var(--cb-label);
   /* Artifact: Korean never breaks inside a word; headings balance, body
      text avoids orphans. Numbers, buttons and one-line labels opt into
