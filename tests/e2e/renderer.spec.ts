@@ -28,7 +28,7 @@ describe('CacheBite v2 overlay', () => {
   for (const count of COUNTS) {
     it(`Compact shows all ${count} providers and the host summary in its card`, async () => {
       await overlay(`style=compact&providers=${count}`);
-      const capsule = await $('[role="group"][aria-label^="Tightest limit"]');
+      const capsule = await $('[role="group"][aria-label^="Main limit"]');
       await capsule.waitForDisplayed();
       // Hover opens the card (Style-Compact: "Hover, click, …").
       await $('.stage').moveTo();
@@ -61,7 +61,7 @@ describe('CacheBite v2 overlay', () => {
 
   it('opens the Compact card at the Island width (52 + 2 + 300)', async () => {
     await overlay('style=compact&providers=3');
-    await $('[role="group"][aria-label^="Tightest limit"]').waitForDisplayed();
+    await $('[role="group"][aria-label^="Main limit"]').waitForDisplayed();
     await $('.stage').moveTo();
     await $('section[aria-label="Usage"]').waitForDisplayed();
     const width = await browser.execute(
@@ -97,7 +97,7 @@ describe('CacheBite v2 overlay', () => {
 
   it('dims the capsule number and the Full columns while offline', async () => {
     await overlay('style=compact&providers=3&scenario=offline');
-    await $('[role="group"][aria-label^="Tightest limit"]').waitForDisplayed();
+    await $('[role="group"][aria-label^="Main limit"]').waitForDisplayed();
     const capsuleOpacity = await browser.execute(
       () => getComputedStyle(document.querySelector('.head-value')!).opacity,
     );
@@ -135,9 +135,34 @@ describe('CacheBite v2 overlay', () => {
     expect(size).toEqual([240, 120]);
   });
 
+  it('pins Compact capsule and Minimal surface to the top-most provider while the card header still reports tightest', async () => {
+    await overlay('style=compact&order=codex,claude');
+    const capsule = await $('[role="group"][aria-label^="Main limit"]');
+    await capsule.waitForDisplayed();
+    await expect(capsule).toHaveText(expect.stringContaining('42%'));
+    await expect(capsule).toHaveText(expect.stringContaining('Codex · weekly'));
+    await expect($('.stage')).toHaveAttribute('data-clip', 'idle');
+
+    await $('.stage').moveTo();
+    const card = await $('section[aria-label="Usage"]');
+    await card.waitForDisplayed();
+    await expect(card).toHaveText(
+      expect.stringContaining('Claude weekly is getting low'),
+    );
+    expect(await texts('section[aria-label="Usage"] .name')).toEqual([
+      'Codex',
+      'Claude',
+    ]);
+
+    await overlay('style=minimal&order=codex,claude');
+    const ambient = await $('.ambient');
+    await ambient.waitForDisplayed();
+    await expect(ambient).toHaveAttribute('aria-label', 'Bite, idle');
+  });
+
   it('keeps one-line labels on one line and Korean words unbroken', async () => {
     await overlay('style=compact&providers=3&scenario=mixed');
-    await $('[role="group"][aria-label^="Tightest limit"]').waitForDisplayed();
+    await $('[role="group"][aria-label^="Main limit"]').waitForDisplayed();
     const layout = await browser.execute(() => {
       const title = document.querySelector<HTMLElement>('.capsule-title')!;
       const lineHeight = parseFloat(getComputedStyle(title).lineHeight);
@@ -239,6 +264,66 @@ describe('CacheBite v2 popover', () => {
     await expect($('[role="switch"][aria-label="Show Antigravity"]')).toExist();
     await $('button=‹ Back').click();
     await expect($('.popover')).toBeDisplayed();
+  });
+
+  it('reorders providers in Settings by pointer drag and by Alt + arrow keys', async () => {
+    await panel('providers=3');
+    await $('button=Settings').click();
+    await $('.settings').waitForDisplayed();
+    expect(await texts('.row.provider .text')).toEqual([
+      'Claude',
+      'Codex',
+      'Antigravity',
+    ]);
+
+    await $('[data-provider="claude"]').scrollIntoView();
+    const [claudeBox, codexBox] = await browser.execute(() =>
+      ['claude', 'codex'].map((provider) => {
+        const rect = document
+          .querySelector<HTMLElement>(`[data-provider="${provider}"]`)!
+          .getBoundingClientRect();
+        return {
+          x: Math.round(rect.left + 18),
+          top: Math.round(rect.top),
+          midY: Math.round((rect.top + rect.bottom) / 2),
+        };
+      }),
+    );
+    await browser
+      .action('pointer', { parameters: { pointerType: 'mouse' } })
+      .move({ x: codexBox.x, y: codexBox.midY })
+      .down({ button: 0 })
+      .move({ x: claudeBox.x, y: claudeBox.top + 4, duration: 120 })
+      .up({ button: 0 })
+      .perform();
+
+    await browser.waitUntil(
+      async () =>
+        (await texts('.row.provider .text')).join(',') ===
+        'Codex,Claude,Antigravity',
+      { timeoutMsg: 'Pointer drag did not move Codex above Claude' },
+    );
+
+    // Click Antigravity's row text (focuses its handle) and press Alt+ArrowUp twice.
+    await $('[data-provider="antigravity"] .text').click();
+    const ALT = '\uE00A';
+    const ARROW_UP = '\uE013';
+    for (const expected of [
+      'Codex,Antigravity,Claude',
+      'Antigravity,Codex,Claude',
+    ]) {
+      await browser
+        .action('key')
+        .down(ALT)
+        .down(ARROW_UP)
+        .up(ARROW_UP)
+        .up(ALT)
+        .perform();
+      await browser.waitUntil(
+        async () => (await texts('.row.provider .text')).join(',') === expected,
+        { timeoutMsg: `Alt+ArrowUp did not reorder to ${expected}` },
+      );
+    }
   });
 
   it('keeps desktop contents from showing through the panel surface', async () => {

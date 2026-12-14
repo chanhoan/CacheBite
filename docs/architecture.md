@@ -158,7 +158,8 @@ Antigravity reports usage per model group; the selected group's 5-hour and weekl
 
 Settings (schema v8) hold `selected_providers` (one to three, ordered, never empty), `antigravity_group`, `display_as` (`remaining`/`used`), `desktop_style` (`compact`/`full`/`minimal`), `appearance` and `bite_wander`. The renderer's `state/usageModel.ts` turns provider states into one row per selected provider and derives everything else from those rows:
 
-- **Tightest limit** — the most-used window across every row with numbers; ties keep the earlier row. It drives the Compact capsule, the Minimal badge, the tray and Bite's mood (≥ 70 % used warns, ≥ 90 % is critical, no data sleeps).
+- **Main limit (`primaryLimit`)** — the top-most visible selected provider's most-used window (weekly wins a tie). It drives the Compact capsule, the Minimal glow and badge, the tray mirror, and Bite's mood (≥ 70 % used warns, ≥ 90 % is critical, no numbers sleeps). When the top-most provider has no numbers, those pinned surfaces show its state rather than falling back to a lower-ranked provider.
+- **Tightest limit (`tightest`)** — the most-used window across every row with numbers; ties keep the earlier row. It drives the multi-provider Compact expanded card header, the Popover header, and Compact's 80 % / 90 % auto-open alert (D1).
 - **Colour follows the share used; the number follows `display_as`.** These are display preferences: none of them reaches collection, refresh scheduling or notification routing.
 - **No-quota vs not-installed.** The engine folds both into `unavailable`; the renderer separates them with `unavailable_reason`. A provider whose CLI is not installed is hidden, unless that would leave no row.
 - **No data at all.** While any provider is still loading the capsule reads `Checking…`; once none is loading and none has numbers it names the first provider's state (`Claude · Sign in needed`, `Open for details`).

@@ -16,6 +16,7 @@ import {
   cardCopy,
   level,
   popoverCopy,
+  primaryLimit,
   providerDots,
   providerHint,
   resetIn,
@@ -214,14 +215,48 @@ describe('rows', () => {
       NOW,
     );
     expect(biteMood(rows)).toBe('sleep');
+    expect(primaryLimit(rows)).toBeNull();
     expect(tightest(rows)).toBeNull();
+  });
+
+  it('pins primaryLimit and Bite mood to the top-most provider while tightest still scans all rows', () => {
+    const rows = buildRows(
+      healthy,
+      ['codex', 'claude', 'antigravity'],
+      'remaining',
+      null,
+      NOW,
+    );
+    expect(primaryLimit(rows)).toMatchObject({
+      provider: 'codex',
+      meter: { window: 'weekly', usedPercent: 58, shownPercent: 42 },
+    });
+    expect(tightest(rows)).toMatchObject({
+      provider: 'claude',
+      meter: { window: 'weekly', usedPercent: 81, shownPercent: 19 },
+    });
+    expect(biteMood(rows)).toBe('idle');
+    expect(primaryLimit([])).toBeNull();
+  });
+
+  it('does not fall back from primaryLimit when the top-most provider has no numbers', () => {
+    const rows = buildRows(
+      { ...healthy, codex: withoutData('codex', 'auth_required') },
+      ['codex', 'claude'],
+      'remaining',
+      null,
+      NOW,
+    );
+    expect(primaryLimit(rows)).toBeNull();
+    expect(biteMood(rows)).toBe('sleep');
+    expect(tightest(rows)?.provider).toBe('claude');
   });
 });
 
 describe('Compact copy', () => {
   const rows = buildRows(healthy, ALL, 'remaining', null, NOW);
 
-  it('shows the tightest share left, its window and its reset', () => {
+  it('shows the main provider share left, its window and its reset', () => {
     expect(capsuleCopy(rows, 'remaining', 'normal', null, NOW)).toEqual({
       value: '19%',
       spinner: false,
@@ -229,9 +264,92 @@ describe('Compact copy', () => {
       valueLevel: 'warn',
       title: 'Claude · weekly',
       sub: 'left · resets in 2d 4h',
-      aria: 'Tightest limit: Claude weekly, 19 percent left',
+      aria: 'Main limit: Claude weekly, 19 percent left',
     });
     expect(providerDots(rows)).toEqual(['warn', 'ok', 'ok']);
+  });
+
+  it('pins the capsule to the top-most provider even when a lower provider is tighter', () => {
+    const codexFirst = buildRows(
+      healthy,
+      ['codex', 'claude'],
+      'remaining',
+      null,
+      NOW,
+    );
+    expect(capsuleCopy(codexFirst, 'remaining', 'normal', null, NOW)).toEqual({
+      value: '42%',
+      spinner: false,
+      dimmed: false,
+      valueLevel: 'ok',
+      title: 'Codex · weekly',
+      sub: 'left · resets in 2d 4h',
+      aria: 'Main limit: Codex weekly, 42 percent left',
+    });
+    // Expanded card and popover headers still warn on the tightest provider overall.
+    expect(cardCopy(codexFirst).title).toBe('Claude weekly is getting low');
+    expect(popoverCopy(codexFirst, 'remaining', NOW).title).toBe(
+      'Claude weekly is low',
+    );
+  });
+
+  it('shows the top-most provider no-data state without falling back to lower providers', () => {
+    const authPrimary = buildRows(
+      { ...healthy, codex: withoutData('codex', 'auth_required') },
+      ['codex', 'claude'],
+      'remaining',
+      null,
+      NOW,
+    );
+    expect(
+      capsuleCopy(authPrimary, 'remaining', 'normal', null, NOW),
+    ).toMatchObject({
+      value: null,
+      spinner: false,
+      title: 'Codex · Sign in needed',
+      sub: 'Open for details',
+      aria: 'Codex · Sign in needed',
+    });
+
+    const authPrimaryWhileSecondLoads = buildRows(
+      {
+        ...healthy,
+        codex: withoutData('codex', 'auth_required'),
+        claude: withoutData('claude', 'loading'),
+      },
+      ['codex', 'claude'],
+      'remaining',
+      null,
+      NOW,
+    );
+    expect(
+      capsuleCopy(
+        authPrimaryWhileSecondLoads,
+        'remaining',
+        'normal',
+        null,
+        NOW,
+      ),
+    ).toMatchObject({
+      value: null,
+      spinner: false,
+      title: 'Codex · Sign in needed',
+    });
+
+    const loadingPrimary = buildRows(
+      { ...healthy, codex: withoutData('codex', 'loading') },
+      ['codex', 'claude'],
+      'remaining',
+      null,
+      NOW,
+    );
+    expect(
+      capsuleCopy(loadingPrimary, 'remaining', 'normal', null, NOW),
+    ).toMatchObject({
+      value: null,
+      spinner: true,
+      title: 'Checking…',
+    });
   });
 
   it('swaps in the refreshing, reset, resting and checking lines', () => {
@@ -399,6 +517,27 @@ describe('stale and offline dimming (States table)', () => {
     }
   });
 
+  it('ignores stale or offline lower providers when dimming the main capsule and Minimal glow', () => {
+    const rows = buildRows(
+      {
+        ...healthy,
+        claude: active('claude', 64, 81, { ageMinutes: 41 }),
+      },
+      ['codex', 'claude'],
+      'remaining',
+      null,
+      NOW,
+    );
+    expect(capsuleCopy(rows, 'remaining', 'normal', null, NOW).dimmed).toBe(
+      false,
+    );
+    expect(ambientCopy(rows, false, 'normal')).toEqual({
+      glow: 'ok',
+      badge: null,
+      dimmed: false,
+    });
+  });
+
   it('dims a Full column that is stale or offline', () => {
     const rows = buildRows(
       {
@@ -492,12 +631,41 @@ describe('Minimal copy', () => {
     });
   });
 
-  it('mirrors the tightest limit into the tray', () => {
-    const rows = buildRows(healthy, ['codex'], 'remaining', null, NOW);
-    expect(trayStatus(rows, 'remaining', true)).toEqual({
+  it('mirrors the top-most provider into Minimal glow, badge, and tray without falling back', () => {
+    const codexFirst = buildRows(
+      healthy,
+      ['codex', 'claude'],
+      'remaining',
+      null,
+      NOW,
+    );
+    expect(ambientCopy(codexFirst, false, 'normal')).toEqual({
+      glow: 'ok',
+      badge: null,
+      dimmed: false,
+    });
+    expect(trayStatus(codexFirst, 'remaining', true)).toEqual({
       title: '42%',
       tooltip: 'Codex weekly · 42% left',
       busy: true,
+    });
+
+    const missingPrimary = buildRows(
+      { ...healthy, codex: withoutData('codex', 'auth_required') },
+      ['codex', 'claude'],
+      'remaining',
+      null,
+      NOW,
+    );
+    expect(ambientCopy(missingPrimary, false, 'normal')).toEqual({
+      glow: 'none',
+      badge: null,
+      dimmed: false,
+    });
+    expect(trayStatus(missingPrimary, 'remaining', false)).toEqual({
+      title: '',
+      tooltip: 'CacheBite',
+      busy: false,
     });
     expect(trayStatus([], 'remaining', false)).toEqual({
       title: '',

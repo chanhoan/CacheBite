@@ -12,6 +12,15 @@
     type Provider,
     type ProviderSelection,
   } from '../contracts/domain';
+  import { pointerButtonsReleased } from '../interaction/petPointer';
+  import {
+    beginProviderDrag,
+    isBrowserNavAltArrow,
+    providerKeyDelta,
+    updateProviderDrag,
+    type ProviderDragState,
+    type RowBand,
+  } from '../interaction/providerReorder';
 
   /**
    * Settings, opened inside the popover from its gear (Settings artboard):
@@ -65,7 +74,13 @@
   ];
 
   let choosingGroup = $state(false);
-  let dragFrom = $state<number | null>(null);
+  let listEl = $state<HTMLElement | null>(null);
+  let drag = $state<ProviderDragState | null>(null);
+  let pendingFocus: {
+    provider: Provider;
+    expectedIndex: number;
+    control: 'handle' | 'switch';
+  } | null = null;
 
   const selected = $derived(settings.selectedProviders);
   /** Selected providers in their order, then the rest. */
@@ -74,6 +89,7 @@
     ...ORDER.filter((provider) => !selected.includes(provider)),
   ]);
   const antigravityOn = $derived(selected.includes('antigravity'));
+  const dragActive = $derived(drag !== null);
 
   const update = (patch: Partial<AppSettings>) => onChange(patch);
 
@@ -101,16 +117,223 @@
     if (next !== selected) update({ selectedProviders: next });
   };
 
-  const keyMove = (event: KeyboardEvent, index: number) => {
-    if (!event.altKey) return;
-    if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      move(index, index - 1);
-    } else if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      move(index, index + 1);
+  const focusProviderControl = (
+    provider: Provider,
+    control: 'handle' | 'switch' = 'handle',
+  ) => {
+    const selector =
+      control === 'switch'
+        ? `[data-provider="${provider}"] [role="switch"]`
+        : `[data-provider="${provider}"] .handle`;
+    listEl?.querySelector<HTMLElement>(selector)?.focus();
+  };
+
+  const selectedBands = (): RowBand[] => {
+    if (!listEl) return [];
+    return selected.map((provider) => {
+      const rect = listEl!
+        .querySelector<HTMLElement>(`[data-provider="${provider}"]`)
+        ?.getBoundingClientRect();
+      return { top: rect?.top ?? 0, bottom: rect?.bottom ?? 0 };
+    });
+  };
+
+  const releaseCapture = (pointerId: number) => {
+    try {
+      listEl?.releasePointerCapture?.(pointerId);
+    } catch {
+      // Synthetic or already-released pointers reject capture release.
     }
   };
+
+  const cancelDrag = () => {
+    if (!drag) return;
+    releaseCapture(drag.pointerId);
+    drag = null;
+  };
+
+  // Chromium/WebView2 blurs focused descendants when Svelte moves a keyed row
+  // via `insertBefore`. Restore focus once the async settings save commits.
+  $effect(() => {
+    const order = selected;
+    if (!pendingFocus) return;
+    if (order.indexOf(pendingFocus.provider) !== pendingFocus.expectedIndex)
+      return;
+    const target = pendingFocus;
+    pendingFocus = null;
+    focusProviderControl(target.provider, target.control);
+  });
+
+  // Pointer-event drag reordering bypasses Tauri's native Windows OLE drop
+  // target (`dragDropEnabled: true`) without opening WebView2 to file drops.
+  $effect(() => {
+    if (choosingGroup || !listEl) return;
+    const container = listEl;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target || target.closest('[role="switch"], .link')) return;
+      const row = target.closest<HTMLElement>('.row.provider');
+      const provider = row?.dataset.provider as Provider | undefined;
+      if (!row || !provider) return;
+      const index = selected.indexOf(provider);
+      if (index < 0) return;
+      pendingFocus = null;
+      if (selected.length < 2) {
+        focusProviderControl(provider, 'handle');
+        return;
+      }
+      const pointerId =
+        typeof event.pointerId === 'number' ? event.pointerId : 0;
+      drag = beginProviderDrag(
+        index,
+        pointerId,
+        event.clientY,
+        selectedBands(),
+      );
+    };
+    container.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      container.removeEventListener('pointerdown', onPointerDown);
+      cancelDrag();
+    };
+  });
+
+  $effect(() => {
+    if (!dragActive) return;
+    const pointerIdOf = (event: PointerEvent) =>
+      typeof event.pointerId === 'number' ? event.pointerId : 0;
+    const onPointerMove = (event: PointerEvent) => {
+      if (!drag || pointerIdOf(event) !== drag.pointerId) return;
+      if (pointerButtonsReleased(event.buttons)) {
+        cancelDrag();
+        return;
+      }
+      const wasDragging = drag.dragging;
+      const next = updateProviderDrag(drag, event.clientY);
+      drag = next;
+      if (!wasDragging && next.dragging) {
+        try {
+          listEl?.setPointerCapture?.(next.pointerId);
+        } catch {
+          // Synthetic pointers reject capture; window listeners still finish the drag.
+        }
+      }
+    };
+    const onPointerUp = (event: PointerEvent) => {
+      if (!drag || pointerIdOf(event) !== drag.pointerId) return;
+      const finished = drag;
+      drag = null;
+      releaseCapture(finished.pointerId);
+      const provider = selected[finished.from];
+      if (finished.dragging) {
+        if (finished.to !== finished.from) {
+          if (provider) {
+            pendingFocus = {
+              provider,
+              expectedIndex: finished.to,
+              control: 'handle',
+            };
+          }
+          move(finished.from, finished.to);
+        }
+        return;
+      }
+      if (provider) focusProviderControl(provider, 'handle');
+    };
+    const onCancel = () => cancelDrag();
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onCancel);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onCancel);
+    };
+  });
+
+  $effect(() => {
+    if (choosingGroup) return;
+    let usedAlt = false;
+    const focusedProviderRow = (
+      target: EventTarget | null,
+    ): {
+      provider: Provider;
+      index: number;
+      control: 'handle' | 'switch';
+    } | null => {
+      if (!listEl) return null;
+      const resolveRow = (node: EventTarget | null) =>
+        node instanceof Element
+          ? node.closest<HTMLElement>('.row.provider')
+          : null;
+      const row = resolveRow(target) ?? resolveRow(document.activeElement);
+      if (!row || !listEl.contains(row)) return null;
+      const provider = row.dataset.provider as Provider | undefined;
+      if (!provider) return null;
+      const index = selected.indexOf(provider);
+      if (index < 0) return null;
+      const source =
+        target instanceof Element
+          ? target
+          : document.activeElement instanceof Element
+            ? document.activeElement
+            : null;
+      const control = source?.closest('[role="switch"]') ? 'switch' : 'handle';
+      return { provider, index, control };
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (drag && event.key === 'Escape') {
+        event.preventDefault();
+        cancelDrag();
+        return;
+      }
+      const active = focusedProviderRow(event.target);
+      if (!active) return;
+      const delta = providerKeyDelta(event);
+      if (delta !== 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        usedAlt = true;
+        const targetIndex = active.index + delta;
+        if (targetIndex >= 0 && targetIndex < selected.length) {
+          pendingFocus = {
+            provider: active.provider,
+            expectedIndex: targetIndex,
+            control: active.control,
+          };
+          move(active.index, targetIndex);
+        }
+        return;
+      }
+      if (isBrowserNavAltArrow(event)) {
+        // Prevent WebView2's Alt+Left / Alt+Right browser back/forward navigation.
+        event.preventDefault();
+        event.stopPropagation();
+        usedAlt = true;
+      }
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key !== 'Alt') return;
+      if (usedAlt || focusedProviderRow(document.activeElement)) {
+        // Suppress Windows WebView2's Alt menu-mnemonic focus steal (SC_KEYMENU).
+        event.preventDefault();
+      }
+      usedAlt = false;
+    };
+
+    window.addEventListener('keydown', onKeyDown, { capture: true });
+    window.addEventListener('keyup', onKeyUp, { capture: true });
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, { capture: true });
+      window.removeEventListener('keyup', onKeyUp, { capture: true });
+      pendingFocus = null;
+    };
+  });
 
   const chooseGroup = (group: string) => {
     choosingGroup = false;
@@ -197,26 +420,30 @@
           </button>
         {/each}
       </div>
-      <p class="foot">Compact shows the tightest limit and opens on hover.</p>
+      <p class="foot">Compact shows the main limit and opens on hover.</p>
     </section>
 
     <section>
       <p class="cap">Providers</p>
-      <div class="group">
+      <div
+        class="group"
+        class:dragging={Boolean(drag?.dragging)}
+        bind:this={listEl}
+      >
         {#each rows as provider, index (provider)}
           {@const on = selected.includes(provider)}
           <div
             class="row provider"
             role="listitem"
-            draggable={on}
-            ondragstart={() => (dragFrom = index)}
-            ondragover={(event) => {
-              if (on && dragFrom !== null) event.preventDefault();
-            }}
-            ondrop={() => {
-              if (dragFrom !== null && on) move(dragFrom, index);
-              dragFrom = null;
-            }}
+            data-provider={provider}
+            class:reorderable={on && selected.length > 1}
+            class:dragging={Boolean(drag?.dragging && drag.from === index)}
+            class:drop-before={Boolean(
+              drag?.dragging && drag.to < drag.from && drag.to === index,
+            )}
+            class:drop-after={Boolean(
+              drag?.dragging && drag.to > drag.from && drag.to === index,
+            )}
           >
             <button
               type="button"
@@ -224,8 +451,7 @@
               aria-label="Reorder {PROVIDER_NAME[
                 provider
               ]} ({reorderKey} + arrow keys)"
-              disabled={!on}
-              onkeydown={(event) => keyMove(event, index)}>⋮⋮</button
+              disabled={!on}>⋮⋮</button
             >
             <span
               class="dot"
@@ -449,6 +675,29 @@
   .row.link {
     cursor: pointer;
   }
+  .row.provider.reorderable {
+    cursor: grab;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .row.provider:focus-within {
+    background: rgb(120 120 128 / 7%);
+  }
+  .group.dragging,
+  .group.dragging .row.provider,
+  .group.dragging .handle {
+    cursor: grabbing;
+  }
+  .row.provider.dragging {
+    opacity: 0.55;
+    background: rgb(120 120 128 / 12%);
+  }
+  .row.provider.drop-before {
+    box-shadow: inset 0 2px 0 var(--cb-accent);
+  }
+  .row.provider.drop-after {
+    box-shadow: inset 0 -2px 0 var(--cb-accent);
+  }
   .provider:focus-visible,
   .row:focus-visible,
   .style:focus-visible,
@@ -483,6 +732,7 @@
     font: inherit;
     font-size: 16px;
     letter-spacing: -2px;
+    touch-action: none;
     cursor: grab;
   }
   .handle:disabled {

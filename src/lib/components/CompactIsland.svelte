@@ -10,7 +10,7 @@
 
   /**
    * The Compact style (Island artboard): Bite beside a glass capsule that
-   * names the tightest limit, opening into a card on hover, a click or an
+   * names the main limit, opening into a card on hover, a click or an
    * alert. The capsule sits on Bite's screen-centre side (Placement rule 5);
    * Bite's own cell is 32 px wider than Bite so walking never resizes the
    * window.
