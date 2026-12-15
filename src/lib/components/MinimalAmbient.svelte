@@ -57,8 +57,10 @@
     <span
       class="trail"
       aria-hidden="true"
-      style:left="{walkingLeft ? biteLeft + 78 : biteLeft - 30}px">· · ·</span
+      style:left="{walkingLeft ? biteLeft + 78 : biteLeft - 30}px"
     >
+      · · ·
+    </span>
   {/if}
   <div
     class="bite-slot"
@@ -74,8 +76,10 @@
     <span
       class="badge num"
       style:left="{biteLeft + 58}px"
-      style:background={BADGE[copy.glow]}>{copy.badge}</span
+      style:background={BADGE[copy.glow]}
     >
+      {copy.badge}
+    </span>
   {/if}
 </div>
 

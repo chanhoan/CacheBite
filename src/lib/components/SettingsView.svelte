@@ -346,9 +346,13 @@
 <div class="settings pop">
   {#if choosingGroup}
     <div class="topbar">
-      <button type="button" class="back" onclick={() => (choosingGroup = false)}
-        >‹ Back</button
+      <button
+        type="button"
+        class="back"
+        onclick={() => (choosingGroup = false)}
       >
+        ‹ Back
+      </button>
       <strong class="title">Model group</strong>
     </div>
     <section>
@@ -363,8 +367,10 @@
             <span class="text">{group}</span>
             {#if group === settings.antigravityGroup}<span
                 class="check"
-                aria-hidden="true">✓</span
-              >{/if}
+                aria-hidden="true"
+              >
+                ✓
+              </span>{/if}
           </button>
         {/each}
       </div>
@@ -451,8 +457,10 @@
               aria-label="Reorder {PROVIDER_NAME[
                 provider
               ]} ({reorderKey} + arrow keys)"
-              disabled={!on}>⋮⋮</button
+              disabled={!on}
             >
+              ⋮⋮
+            </button>
             <span
               class="dot"
               style:width="8px"
@@ -480,9 +488,9 @@
           >
             <span class="two-line indent group-choice">
               <span class="text">Model group</span>
-              <span class="hint group-value"
-                >{settings.antigravityGroup ?? groups[0] ?? '—'}</span
-              >
+              <span class="hint group-value">
+                {settings.antigravityGroup ?? groups[0] ?? '—'}
+              </span>
             </span>
             <span class="chevron" aria-hidden="true">›</span>
           </button>
@@ -595,8 +603,10 @@
             <button
               type="button"
               class="value update nowrap"
-              onclick={onInstallUpdate}>{updateLine}</button
+              onclick={onInstallUpdate}
             >
+              {updateLine}
+            </button>
           {:else}
             <span class="value nowrap">{updateLine}</span>
           {/if}
