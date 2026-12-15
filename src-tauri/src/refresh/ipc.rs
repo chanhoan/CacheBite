@@ -36,7 +36,16 @@ const PANEL_LAYOUT_GRACE: Duration = Duration::from_millis(150);
 #[derive(Default)]
 pub struct PanelLayoutGate {
     awaiting_layout: AtomicBool,
+    /// Bumped by every close and every reveal; a close's delayed hide only
+    /// lands if nothing happened since (a reopen cancels the fold).
+    close_generation: std::sync::atomic::AtomicU64,
+    /// The panel is folding closed: still on screen, already "hidden".
+    closing: AtomicBool,
 }
+
+/// How long the renderer's fold-closed animation runs before the window hides
+/// (TrayOnly artboard: 260 ms collapse).
+const PANEL_CLOSE_ANIMATION: std::time::Duration = std::time::Duration::from_millis(260);
 
 impl PanelLayoutGate {
     /// Cancels a pending reveal.
@@ -344,7 +353,7 @@ pub fn update_settings(
         },
     )?;
     service.apply_antigravity_schedule(&previous, &settings);
-    crate::tray::sync_visibility(&app, settings.desktop_style);
+    crate::apply_minimal_layout(&app, &settings);
     // Persistence and OS integrations are committed at this point. Reporting
     // an event-delivery failure as a save failure would invite the caller to
     // retry a transaction that already succeeded.
@@ -352,6 +361,33 @@ pub fn update_settings(
         eprintln!("failed to emit settings-updated after settings were committed");
     }
     Ok(settings)
+}
+
+/// Tells the panel which way it just opened from its anchor, so it can grow
+/// out of that side (every open, whatever the style).
+fn emit_panel_opened(panel: &tauri::WebviewWindow) {
+    let opened = panel
+        .app_handle()
+        .try_state::<PanelAnchor>()
+        .and_then(|anchor| anchor.opened());
+    if let Some(opened) = opened {
+        let _ = panel.emit_to("panel", "panel-opened", opened);
+    }
+}
+
+/// Re-places the open popover at the anchor the current style implies and
+/// replays its open animation — `‹ Back` after a style change in Settings,
+/// so the popover reappears beside the tray or Bite instead of where it was.
+#[tauri::command]
+pub fn reanchor_panel(window: tauri::WebviewWindow, app: AppHandle) -> Result<(), IpcError> {
+    authorize(&window, NativeCommand::ReanchorPanel)?;
+    let Some(overlay) = app.get_webview_window("overlay") else {
+        return Err(IpcError::PanelUnavailable);
+    };
+    crate::island::anchor_for_style(&app);
+    position_panel(&overlay, &window)?;
+    emit_panel_opened(&window);
+    Ok(())
 }
 
 /// Brings the panel to the front of the window stack.
@@ -364,7 +400,11 @@ fn reveal_panel(panel: &tauri::WebviewWindow) -> Result<(), IpcError> {
     if panel.is_minimized().unwrap_or(false) {
         let _ = panel.unminimize();
     }
+    // Before `show`, so the renderer starts the open animation instead of
+    // painting the finished popover for a frame first.
+    emit_panel_opened(panel);
     panel.show().map_err(|_| IpcError::PanelUnavailable)?;
+    crate::island::panel_visibility(panel.app_handle(), true);
     // Best-effort, mirroring `position_panel`: headless runners and restrictive
     // Wayland compositors refuse focus changes, and promoting that to an error
     // would fail the fixture jobs in native-smoke.yml for a panel that is in fact
@@ -379,7 +419,28 @@ fn reveal_panel(panel: &tauri::WebviewWindow) -> Result<(), IpcError> {
 /// double-click and the `✕` cannot leave the gate in different states.
 fn conceal_panel(panel: &tauri::WebviewWindow, gate: &PanelLayoutGate) -> Result<(), IpcError> {
     gate.disarm();
-    panel.hide().map_err(|_| IpcError::PanelUnavailable)
+    crate::island::panel_visibility(panel.app_handle(), false);
+    if !panel.is_visible().unwrap_or(false) {
+        return Ok(());
+    }
+    // Let the renderer fold the popover back into its anchor, then hide the
+    // window — unless it was reopened meanwhile.
+    gate.closing.store(true, Ordering::SeqCst);
+    let generation = gate.close_generation.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = panel.emit_to("panel", "panel-closing", ());
+    let app = panel.app_handle().clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(PANEL_CLOSE_ANIMATION).await;
+        let gate = app.state::<PanelLayoutGate>();
+        if gate.close_generation.load(Ordering::SeqCst) == generation
+            && gate.closing.swap(false, Ordering::SeqCst)
+        {
+            if let Some(panel) = app.get_webview_window("panel") {
+                let _ = panel.hide();
+            }
+        }
+    });
+    Ok(())
 }
 
 /// Anchors the panel beside the pet and arms the layout gate.
@@ -393,7 +454,13 @@ fn begin_reveal(
     app: &AppHandle,
     gate: &PanelLayoutGate,
 ) -> Result<(), IpcError> {
+    gate.close_generation.fetch_add(1, Ordering::SeqCst);
+    let was_closing = gate.closing.swap(false, Ordering::SeqCst);
     position_panel(anchor, panel)?;
+    if was_closing && panel.is_visible().unwrap_or(false) {
+        // Reopened mid-fold: the window never left, so just open again.
+        return reveal_panel(panel);
+    }
     gate.awaiting_layout.store(true, Ordering::SeqCst);
 
     // Revealing the panel is the only moment the update notice can be seen, so
@@ -439,7 +506,7 @@ fn pet_menu_panel_label(toggle: PanelToggle) -> &'static str {
 /// visibility plus any pending reveal — the two signals `panel_toggle` needs.
 fn pending_panel_toggle(panel: &tauri::WebviewWindow, gate: &PanelLayoutGate) -> PanelToggle {
     panel_toggle(
-        panel.is_visible().unwrap_or(false),
+        panel.is_visible().unwrap_or(false) && !gate.closing.load(Ordering::SeqCst),
         gate.awaiting_layout.load(Ordering::SeqCst),
     )
 }
@@ -526,7 +593,14 @@ pub fn toggle_panel_from_tray(app: &AppHandle, rect: crate::window::Rect) {
         anchor.use_tray(rect);
     }
     let gate = app.state::<PanelLayoutGate>();
-    let _ = apply_panel_toggle(&overlay, &panel, app, gate.inner());
+    if matches!(
+        apply_panel_toggle(&overlay, &panel, app, gate.inner()),
+        Ok(PanelVisibility::Shown)
+    ) {
+        // Bite greets the click (desktop) or rides in with the popover
+        // (tray only); both windows listen.
+        let _ = app.emit("tray-opened", ());
+    }
 }
 
 /// Toggles the usage panel from the pet context menu's panel item.

@@ -1,6 +1,7 @@
 <script lang="ts">
   import Segmented from './Segmented.svelte';
   import Switch from './Switch.svelte';
+  import trayIcon from '../../../src-tauri/icons/tray-bite-16.png';
   import type { AppSettings } from '../api/gateway';
   import {
     PROVIDER_DOT,
@@ -9,8 +10,10 @@
     type Appearance,
     type DesktopStyle,
     type DisplayAs,
+    type MinimalMode,
     type Provider,
     type ProviderSelection,
+    type TrayExtra,
   } from '../contracts/domain';
   import { pointerButtonsReleased } from '../interaction/petPointer';
   import {
@@ -41,6 +44,8 @@
     onBack,
     onQuit,
     onInstallUpdate,
+    trayTitle = '',
+    trayExtra = '',
   }: {
     settings: AppSettings;
     /** "Connected · Max", "Not installed", … per provider. */
@@ -64,7 +69,15 @@
     onBack: () => void;
     onQuit: () => void;
     onInstallUpdate: () => void;
+    /** The tray's current main number and extra, for the Minimal preview. */
+    trayTitle?: string;
+    trayExtra?: string;
   } = $props();
+  const STYLE_FOOT: Readonly<Record<DesktopStyle, string>> = {
+    minimal: 'Minimal keeps the number in the menu bar / taskbar.',
+    compact: 'Compact shows the main limit and opens on hover.',
+    full: 'Full shows every provider on the desktop.',
+  };
 
   const ORDER: readonly Provider[] = ['claude', 'codex', 'antigravity'];
   const STYLES: readonly { value: DesktopStyle; name: string }[] = [
@@ -73,6 +86,14 @@
     { value: 'full', name: 'Full' },
   ];
 
+  /** Settings is split into three short pages so it fits a 1080p screen. */
+  type Tab = 'style' | 'providers' | 'general';
+  const TABS: readonly { value: Tab; label: string }[] = [
+    { value: 'style', label: 'Style' },
+    { value: 'providers', label: 'Providers' },
+    { value: 'general', label: 'General' },
+  ];
+  let tab = $state<Tab>('style');
   let choosingGroup = $state(false);
   let listEl = $state<HTMLElement | null>(null);
   let drag = $state<ProviderDragState | null>(null);
@@ -383,237 +404,311 @@
       <button type="button" class="back" onclick={onBack}>‹ Back</button>
       <strong class="title">Settings</strong>
     </div>
+    <div class="tabs">
+      <Segmented
+        label="Settings section"
+        width={312}
+        large
+        value={tab}
+        options={TABS}
+        onchange={(next) => (tab = next)}
+      />
+    </div>
 
-    <section>
-      <p class="cap">Desktop style</p>
-      <div class="styles">
-        {#each STYLES as style (style.value)}
-          {@const on = settings.desktopStyle === style.value}
-          <button
-            type="button"
-            class="style"
-            aria-pressed={on}
-            style:border-color={on ? 'var(--cb-accent)' : 'transparent'}
-            onclick={() => update({ desktopStyle: style.value })}
+    <div class="tabpanel" role="tabpanel" aria-labelledby="tab-{tab}">
+      {#if tab === 'style'}
+        <section>
+          <p class="cap">Desktop style</p>
+          <div class="styles">
+            {#each STYLES as style (style.value)}
+              {@const on = settings.desktopStyle === style.value}
+              <button
+                type="button"
+                class="style"
+                aria-pressed={on}
+                style:border-color={on ? 'var(--cb-accent)' : 'transparent'}
+                onclick={() => update({ desktopStyle: style.value })}
+              >
+                <div class="preview" aria-hidden="true">
+                  {#if style.value === 'minimal'}
+                    <span
+                      class="key"
+                      style="left: 34px; top: 22px; width: 16px; height: 16px"
+                    ></span>
+                  {:else if style.value === 'compact'}
+                    <span
+                      class="key"
+                      style="left: 14px; top: 22px; width: 14px; height: 14px"
+                    ></span>
+                    <span
+                      class="slab"
+                      style="left: 32px; top: 23px; width: 40px; height: 12px; border-radius: 6px"
+                    ></span>
+                  {:else}
+                    <span
+                      class="slab"
+                      style="left: 14px; top: 18px; width: 56px; height: 30px; border-radius: 8px"
+                    ></span>
+                    <span
+                      class="key"
+                      style="left: 54px; top: 8px; width: 12px; height: 12px; border-radius: 4px"
+                    ></span>
+                  {/if}
+                </div>
+                <span class="style-name">{style.name}</span>
+              </button>
+            {/each}
+          </div>
+          <p class="foot">{STYLE_FOOT[settings.desktopStyle]}</p>
+        </section>
+
+        {#if settings.desktopStyle === 'minimal'}
+          <section>
+            <p class="cap">Minimal</p>
+            <div class="group">
+              <div class="row">
+                <span class="text">Bite</span>
+                <Segmented
+                  label="Bite"
+                  width={190}
+                  value={settings.minimalMode}
+                  options={[
+                    { value: 'desktop', label: 'On desktop' },
+                    { value: 'tray_only', label: 'Tray only' },
+                  ] satisfies { value: MinimalMode; label: string }[]}
+                  onchange={(minimalMode) => update({ minimalMode })}
+                />
+              </div>
+              <div class="row">
+                <span class="text nowrap">Tray extra</span>
+                <Segmented
+                  label="Tray extra"
+                  width={196}
+                  value={settings.trayExtra}
+                  options={[
+                    { value: 'none', label: 'None' },
+                    { value: 'cpu', label: 'CPU' },
+                    { value: 'ram', label: 'RAM' },
+                    { value: 'disk', label: 'Disk' },
+                  ] satisfies { value: TrayExtra; label: string }[]}
+                  onchange={(trayExtra) => update({ trayExtra })}
+                />
+              </div>
+            </div>
+            <div class="tray-preview">
+              <span class="secondary preview-label">Tray</span>
+              <span class="tray-chip num">
+                <img
+                  src={trayIcon}
+                  alt=""
+                  width="14"
+                  height="14"
+                />{trayTitle || '—'}{#if trayExtra}<span class="tray-extra">
+                    {trayExtra}
+                  </span>{/if}
+              </span>
+            </div>
+            <p class="foot">
+              {settings.minimalMode === 'tray_only'
+                ? 'Click the tray to open Bite and your usage.'
+                : 'Bite stays on the desktop; the tray shows the number.'}
+            </p>
+          </section>
+        {/if}
+
+        <section>
+          <p class="cap">Display</p>
+          <div class="group">
+            <div class="row">
+              <span class="text">Show usage as</span>
+              <Segmented
+                label="Show usage as"
+                width={150}
+                value={settings.displayAs}
+                options={[
+                  { value: 'remaining', label: 'Remaining' },
+                  { value: 'used', label: 'Used' },
+                ] satisfies { value: DisplayAs; label: string }[]}
+                onchange={(displayAs) => update({ displayAs })}
+              />
+            </div>
+            <div class="row">
+              <span class="text">Appearance</span>
+              <Segmented
+                label="Appearance"
+                width={170}
+                value={settings.appearance}
+                options={[
+                  { value: 'auto', label: 'Auto' },
+                  { value: 'light', label: 'Light' },
+                  { value: 'dark', label: 'Dark' },
+                ] satisfies { value: Appearance; label: string }[]}
+                onchange={(appearance) => update({ appearance })}
+              />
+            </div>
+          </div>
+        </section>
+      {:else if tab === 'providers'}
+        <section>
+          <p class="cap">Providers</p>
+          <div
+            class="group"
+            class:dragging={Boolean(drag?.dragging)}
+            bind:this={listEl}
           >
-            <div class="preview" aria-hidden="true">
-              {#if style.value === 'minimal'}
+            {#each rows as provider, index (provider)}
+              {@const on = selected.includes(provider)}
+              <div
+                class="row provider"
+                role="listitem"
+                data-provider={provider}
+                class:reorderable={on && selected.length > 1}
+                class:dragging={Boolean(drag?.dragging && drag.from === index)}
+                class:drop-before={Boolean(
+                  drag?.dragging && drag.to < drag.from && drag.to === index,
+                )}
+                class:drop-after={Boolean(
+                  drag?.dragging && drag.to > drag.from && drag.to === index,
+                )}
+              >
+                <button
+                  type="button"
+                  class="handle"
+                  title="Drag or {reorderKey} + ↑ ↓ to reorder"
+                  aria-label="Reorder {PROVIDER_NAME[
+                    provider
+                  ]} ({reorderKey} + arrow keys)"
+                  disabled={!on}
+                >
+                  ⋮⋮
+                </button>
                 <span
-                  class="key"
-                  style="left: 34px; top: 22px; width: 16px; height: 16px"
+                  class="dot"
+                  style:width="8px"
+                  style:height="8px"
+                  style:background={PROVIDER_DOT[provider]}
                 ></span>
-              {:else if style.value === 'compact'}
-                <span
-                  class="key"
-                  style="left: 14px; top: 22px; width: 14px; height: 14px"
-                ></span>
-                <span
-                  class="slab"
-                  style="left: 32px; top: 23px; width: 40px; height: 12px; border-radius: 6px"
-                ></span>
+                <div class="two-line">
+                  <span class="text">{PROVIDER_NAME[provider]}</span>
+                  <span class="hint">{hints[provider]}</span>
+                </div>
+                <Switch
+                  checked={on}
+                  label="Show {PROVIDER_NAME[provider]}"
+                  disabled={(on && selected.length === 1) ||
+                    (!on && !installed[provider])}
+                  onchange={(next) => toggleProvider(provider, next)}
+                />
+              </div>
+            {/each}
+            {#if antigravityOn}
+              <button
+                type="button"
+                class="row link"
+                onclick={() => (choosingGroup = true)}
+              >
+                <span class="two-line indent group-choice">
+                  <span class="text">Model group</span>
+                  <span class="hint group-value">
+                    {settings.antigravityGroup ?? groups[0] ?? '—'}
+                  </span>
+                </span>
+                <span class="chevron" aria-hidden="true">›</span>
+              </button>
+            {/if}
+          </div>
+          <div class="foot reorder-foot">
+            <p class="shortcut">
+              Drag, or <kbd>Click</kbd> then <kbd>{reorderKey}</kbd> +
+              <kbd>↑</kbd><kbd>↓</kbd> to reorder
+            </p>
+            <p>The top one is the main limit.</p>
+          </div>
+        </section>
+
+        <section>
+          <p class="cap">Alerts</p>
+          <div class="group">
+            <div class="row">
+              <span class="text">Notifications</span>
+              <Switch
+                checked={settings.notificationsEnabled}
+                label="Notifications"
+                onchange={(notificationsEnabled) =>
+                  update({ notificationsEnabled })}
+              />
+            </div>
+            <div class="row">
+              <span class="text">Include other providers</span>
+              <Switch
+                checked={settings.secondaryNotificationsEnabled}
+                label="Include other providers"
+                onchange={(secondaryNotificationsEnabled) =>
+                  update({ secondaryNotificationsEnabled })}
+              />
+            </div>
+          </div>
+        </section>
+      {:else}
+        <section>
+          <p class="cap">Bite</p>
+          <div class="group">
+            <div class="row">
+              <span class="text">Let Bite wander</span>
+              <Switch
+                checked={settings.biteWander}
+                label="Let Bite wander"
+                onchange={(biteWander) => update({ biteWander })}
+              />
+            </div>
+            <div class="row">
+              <span class="text">Speech bubbles</span>
+              <Switch
+                checked={settings.bubblesEnabled}
+                label="Speech bubbles"
+                onchange={(bubblesEnabled) => update({ bubblesEnabled })}
+              />
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <p class="cap">General</p>
+          <div class="group">
+            <div class="row">
+              <span class="text">Open at login</span>
+              <Switch
+                checked={settings.startAtLogin}
+                label="Open at login"
+                disabled={!autostartAvailable}
+                onchange={(startAtLogin) => update({ startAtLogin })}
+              />
+            </div>
+            <div class="row">
+              <span class="text">Show / hide</span>
+              <span class="kbd nowrap">{hotkeyLabel}</span>
+            </div>
+            <div class="row" class:version-update={updateInstallable}>
+              <span class="text nowrap">Version {version}</span>
+              {#if updateInstallable}
+                <button
+                  type="button"
+                  class="value update nowrap"
+                  onclick={onInstallUpdate}
+                >
+                  {updateLine}
+                </button>
               {:else}
-                <span
-                  class="slab"
-                  style="left: 14px; top: 18px; width: 56px; height: 30px; border-radius: 8px"
-                ></span>
-                <span
-                  class="key"
-                  style="left: 54px; top: 8px; width: 12px; height: 12px; border-radius: 4px"
-                ></span>
+                <span class="value nowrap">{updateLine}</span>
               {/if}
             </div>
-            <span class="style-name">{style.name}</span>
-          </button>
-        {/each}
-      </div>
-      <p class="foot">Compact shows the main limit and opens on hover.</p>
-    </section>
-
-    <section>
-      <p class="cap">Providers</p>
-      <div
-        class="group"
-        class:dragging={Boolean(drag?.dragging)}
-        bind:this={listEl}
-      >
-        {#each rows as provider, index (provider)}
-          {@const on = selected.includes(provider)}
-          <div
-            class="row provider"
-            role="listitem"
-            data-provider={provider}
-            class:reorderable={on && selected.length > 1}
-            class:dragging={Boolean(drag?.dragging && drag.from === index)}
-            class:drop-before={Boolean(
-              drag?.dragging && drag.to < drag.from && drag.to === index,
-            )}
-            class:drop-after={Boolean(
-              drag?.dragging && drag.to > drag.from && drag.to === index,
-            )}
-          >
-            <button
-              type="button"
-              class="handle"
-              aria-label="Reorder {PROVIDER_NAME[
-                provider
-              ]} ({reorderKey} + arrow keys)"
-              disabled={!on}
-            >
-              ⋮⋮
-            </button>
-            <span
-              class="dot"
-              style:width="8px"
-              style:height="8px"
-              style:background={PROVIDER_DOT[provider]}
-            ></span>
-            <div class="two-line">
-              <span class="text">{PROVIDER_NAME[provider]}</span>
-              <span class="hint">{hints[provider]}</span>
-            </div>
-            <Switch
-              checked={on}
-              label="Show {PROVIDER_NAME[provider]}"
-              disabled={(on && selected.length === 1) ||
-                (!on && !installed[provider])}
-              onchange={(next) => toggleProvider(provider, next)}
-            />
           </div>
-        {/each}
-        {#if antigravityOn}
-          <button
-            type="button"
-            class="row link"
-            onclick={() => (choosingGroup = true)}
-          >
-            <span class="two-line indent group-choice">
-              <span class="text">Model group</span>
-              <span class="hint group-value">
-                {settings.antigravityGroup ?? groups[0] ?? '—'}
-              </span>
-            </span>
-            <span class="chevron" aria-hidden="true">›</span>
-          </button>
-        {/if}
-      </div>
-      <p class="foot">
-        Up to three. Drag to reorder (or {reorderKey} + ↑ ↓). The first one is the
-        main limit.
-      </p>
-    </section>
-
-    <section>
-      <p class="cap">Display</p>
-      <div class="group">
-        <div class="row">
-          <span class="text">Show usage as</span>
-          <Segmented
-            label="Show usage as"
-            width={150}
-            value={settings.displayAs}
-            options={[
-              { value: 'remaining', label: 'Remaining' },
-              { value: 'used', label: 'Used' },
-            ] satisfies { value: DisplayAs; label: string }[]}
-            onchange={(displayAs) => update({ displayAs })}
-          />
-        </div>
-        <div class="row">
-          <span class="text">Appearance</span>
-          <Segmented
-            label="Appearance"
-            width={170}
-            value={settings.appearance}
-            options={[
-              { value: 'auto', label: 'Auto' },
-              { value: 'light', label: 'Light' },
-              { value: 'dark', label: 'Dark' },
-            ] satisfies { value: Appearance; label: string }[]}
-            onchange={(appearance) => update({ appearance })}
-          />
-        </div>
-      </div>
-    </section>
-
-    <section>
-      <p class="cap">Alerts</p>
-      <div class="group">
-        <div class="row">
-          <span class="text">Notifications</span>
-          <Switch
-            checked={settings.notificationsEnabled}
-            label="Notifications"
-            onchange={(notificationsEnabled) =>
-              update({ notificationsEnabled })}
-          />
-        </div>
-        <div class="row">
-          <span class="text">Include other providers</span>
-          <Switch
-            checked={settings.secondaryNotificationsEnabled}
-            label="Include other providers"
-            onchange={(secondaryNotificationsEnabled) =>
-              update({ secondaryNotificationsEnabled })}
-          />
-        </div>
-      </div>
-    </section>
-
-    <section>
-      <p class="cap">Bite</p>
-      <div class="group">
-        <div class="row">
-          <span class="text">Let Bite wander</span>
-          <Switch
-            checked={settings.biteWander}
-            label="Let Bite wander"
-            onchange={(biteWander) => update({ biteWander })}
-          />
-        </div>
-        <div class="row">
-          <span class="text">Speech bubbles</span>
-          <Switch
-            checked={settings.bubblesEnabled}
-            label="Speech bubbles"
-            onchange={(bubblesEnabled) => update({ bubblesEnabled })}
-          />
-        </div>
-      </div>
-    </section>
-
-    <section>
-      <p class="cap">General</p>
-      <div class="group">
-        <div class="row">
-          <span class="text">Open at login</span>
-          <Switch
-            checked={settings.startAtLogin}
-            label="Open at login"
-            disabled={!autostartAvailable}
-            onchange={(startAtLogin) => update({ startAtLogin })}
-          />
-        </div>
-        <div class="row">
-          <span class="text">Show / hide</span>
-          <span class="kbd nowrap">{hotkeyLabel}</span>
-        </div>
-        <div class="row" class:version-update={updateInstallable}>
-          <span class="text nowrap">Version {version}</span>
-          {#if updateInstallable}
-            <button
-              type="button"
-              class="value update nowrap"
-              onclick={onInstallUpdate}
-            >
-              {updateLine}
-            </button>
-          {:else}
-            <span class="value nowrap">{updateLine}</span>
-          {/if}
-        </div>
-      </div>
-    </section>
-    <button type="button" class="quit" onclick={onQuit}>Quit CacheBite</button>
+        </section>
+        <button type="button" class="quit" onclick={onQuit}>
+          Quit CacheBite
+        </button>
+      {/if}
+    </div>
   {/if}
 </div>
 
@@ -659,7 +754,31 @@
     color: var(--cb-secondary);
     text-transform: uppercase;
   }
+  /* Two one-line notes under Providers: the keyboard shortcut, then the
+     drag hint, with enough air that they read as two lines, not a wrap. */
+  .reorder-foot {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin-top: 8px;
+  }
+  .reorder-foot p {
+    margin: 0;
+  }
+  kbd {
+    display: inline-block;
+    min-width: 14px;
+    margin: 0 1px;
+    padding: 0 4px;
+    border-radius: 4px;
+    background: rgb(120 120 128 / 16%);
+    font: inherit;
+    font-size: 10px;
+    line-height: 16px;
+    text-align: center;
+  }
   .foot {
+    text-wrap: balance;
     margin: 6px 14px 0;
     font-size: 11px;
     line-height: 1.4;
@@ -832,6 +951,50 @@
     background: rgb(120 120 128 / 16%);
     font-size: 12px;
   }
+  .tabpanel {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .tabs {
+    margin-top: -4px;
+  }
+  .tray-preview {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 8px 14px 0;
+  }
+  .preview-label {
+    font-size: 11px;
+  }
+  .tray-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: rgb(120 120 128 / 16%);
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .tray-chip img {
+    filter: brightness(0);
+    opacity: 0.85;
+  }
+  :global([data-theme='dark']) .tray-chip img {
+    filter: brightness(0) invert(1);
+  }
+  @media (prefers-color-scheme: dark) {
+    :global(:root:not([data-theme='light'])) .tray-chip img {
+      filter: brightness(0) invert(1);
+    }
+  }
+  .tray-extra {
+    margin-left: 2px;
+    font-size: 11px;
+    opacity: 0.65;
+  }
   .styles {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -842,6 +1005,7 @@
     flex-direction: column;
     align-items: center;
     gap: 6px;
+    min-width: 0;
     padding: 8px 6px;
     border: 2px solid transparent;
     border-radius: 14px;
@@ -852,6 +1016,7 @@
   .preview {
     position: relative;
     width: 84px;
+    max-width: 100%;
     height: 56px;
     overflow: hidden;
     border-radius: 8px;

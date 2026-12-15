@@ -183,12 +183,12 @@ fn legacy_settings_are_migrated_and_rewritten() {
 
     let loaded = SettingsRepository::new(dir.path()).load().expect("migrate");
 
-    assert_eq!(loaded.schema_version, 8);
+    assert_eq!(loaded.schema_version, 9);
     // v2 bundles Bite alone, so a pre-v2 file never carries its pet id forward.
     assert_eq!(loaded.selected_pet_id, "bite");
     assert!(!loaded.bubble_enabled);
     let rewritten = fs::read_to_string(dir.path().join("settings.json")).expect("rewritten");
-    assert!(rewritten.contains("\"schema_version\": 8"));
+    assert!(rewritten.contains("\"schema_version\": 9"));
 }
 
 #[test]
@@ -202,7 +202,7 @@ fn version_one_settings_migrate_with_notifications_off() {
     let loaded = SettingsRepository::new(dir.path())
         .load()
         .expect("migrate v1");
-    assert_eq!(loaded.schema_version, 8);
+    assert_eq!(loaded.schema_version, 9);
     assert!(!loaded.notification_enabled);
 }
 
@@ -217,7 +217,7 @@ fn version_two_settings_migrate_with_secondary_notifications_off() {
     let loaded = SettingsRepository::new(dir.path())
         .load()
         .expect("migrate v2");
-    assert_eq!(loaded.schema_version, 8);
+    assert_eq!(loaded.schema_version, 9);
     assert!(loaded.notification_enabled);
     assert!(!loaded.secondary_notification_enabled);
 }
@@ -236,7 +236,7 @@ fn version_five_settings_migrate_to_a_single_selected_provider() {
 
     let loaded = SettingsRepository::new(dir.path()).load().expect("load v5");
 
-    assert_eq!(loaded.schema_version, 8);
+    assert_eq!(loaded.schema_version, 9);
     assert_eq!(loaded.selected_providers, vec![Provider::Codex]);
     assert_eq!(loaded.selected_pet_id, "bite");
     assert!(loaded.start_at_login);
@@ -262,6 +262,71 @@ fn v7_fields_round_trip_through_the_settings_file() {
     assert_eq!(repository.load().expect("load"), settings);
 }
 
+/// v8 is v9 minus the Minimal mode and tray extra: it upgrades in place,
+/// keeping every field it had and taking the defaults for the two new ones.
+#[test]
+fn version_eight_settings_upgrade_to_nine_with_minimal_defaults() {
+    let dir = TempDir::new().expect("temp dir");
+    fs::write(
+        dir.path().join("settings.json"),
+        r#"{"schema_version":8,"selected_providers":["codex","claude"],"selected_pet_id":"bite","bubble_enabled":false,"start_at_login":true,"notification_enabled":true,"secondary_notification_enabled":false,"antigravity_group":null,"display_as":"used","desktop_style":"minimal","appearance":"dark","bite_wander":false,"logical_position":{"x":12.5,"y":-40.0}}"#,
+    )
+    .expect("write v8 settings");
+    let repository = SettingsRepository::new(dir.path());
+
+    let loaded = repository.load().expect("load v8");
+
+    assert_eq!(loaded.schema_version, 9);
+    assert_eq!(
+        loaded.selected_providers,
+        vec![Provider::Codex, Provider::Claude]
+    );
+    assert_eq!(loaded.desktop_style, DesktopStyle::Minimal);
+    assert_eq!(loaded.appearance, Appearance::Dark);
+    assert_eq!(loaded.display_as, DisplayAs::Used);
+    assert!(!loaded.bite_wander);
+    assert_eq!(loaded.logical_position.x, 12.5);
+    assert_eq!(loaded.minimal_mode, MinimalMode::Desktop);
+    assert_eq!(loaded.tray_extra, TrayExtra::None);
+    let on_disk: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.path().join("settings.json")).expect("read back"))
+            .expect("parse back");
+    assert_eq!(on_disk["schema_version"], 9);
+}
+
+/// The upgrade and the retired-pet repair share one rewrite.
+#[test]
+fn version_eight_with_a_retired_pet_upgrades_and_repairs_in_one_write() {
+    let dir = TempDir::new().expect("temp dir");
+    fs::write(
+        dir.path().join("settings.json"),
+        r#"{"schema_version":8,"selected_providers":["claude"],"selected_pet_id":"cat","bubble_enabled":true,"start_at_login":false,"notification_enabled":false,"secondary_notification_enabled":false,"antigravity_group":null,"display_as":"remaining","desktop_style":"compact","appearance":"auto","bite_wander":true,"logical_position":{"x":0.0,"y":0.0}}"#,
+    )
+    .expect("write v8 settings");
+
+    let loaded = SettingsRepository::new(dir.path()).load().expect("load v8");
+
+    assert_eq!(loaded.schema_version, 9);
+    assert_eq!(loaded.selected_pet_id, "bite");
+}
+
+/// The v9 fields must survive a save/load cycle.
+#[test]
+fn v9_minimal_fields_round_trip_through_the_settings_file() {
+    let dir = TempDir::new().expect("temp dir");
+    let repository = SettingsRepository::new(dir.path());
+    let settings = Settings {
+        desktop_style: DesktopStyle::Minimal,
+        minimal_mode: MinimalMode::TrayOnly,
+        tray_extra: TrayExtra::Ram,
+        ..Settings::default()
+    };
+
+    repository.save(&settings).expect("save settings");
+
+    assert_eq!(repository.load().expect("load"), settings);
+}
+
 fn v6_settings(primary: &str, ring_mode: &str) -> String {
     format!(
         r#"{{"schema_version":6,"primary_provider":"{primary}","selected_pet_id":"corgi","bubble_enabled":false,"start_at_login":true,"notification_enabled":true,"secondary_notification_enabled":true,"ring_mode":"{ring_mode}","logical_position":{{"x":-232.5,"y":220.5}}}}"#
@@ -279,7 +344,7 @@ fn version_six_single_ring_migrates_to_one_selected_provider() {
 
     let loaded = SettingsRepository::new(dir.path()).load().expect("load v6");
 
-    assert_eq!(loaded.schema_version, 8);
+    assert_eq!(loaded.schema_version, 9);
     assert_eq!(loaded.selected_providers, vec![Provider::Codex]);
     assert_eq!(loaded.selected_pet_id, "bite");
     assert!(!loaded.bubble_enabled);
@@ -445,7 +510,7 @@ fn version_three_settings_migrate_to_the_current_schema() {
     let loaded = SettingsRepository::new(dir.path())
         .load()
         .expect("migrate v3");
-    assert_eq!(loaded.schema_version, 8);
+    assert_eq!(loaded.schema_version, 9);
 }
 
 /// The shape a machine on the previous build actually carries: the hotkey was
@@ -462,7 +527,7 @@ fn version_four_settings_drop_the_persisted_hotkey() {
 
     let loaded = SettingsRepository::new(dir.path()).load().expect("load v4");
 
-    assert_eq!(loaded.schema_version, 8);
+    assert_eq!(loaded.schema_version, 9);
     assert_eq!(loaded.selected_providers, vec![Provider::Codex]);
     assert_eq!(loaded.selected_pet_id, "bite");
     assert!(loaded.start_at_login);
@@ -484,7 +549,7 @@ fn version_four_settings_with_a_custom_hotkey_migrate_without_quarantine() {
 
     let loaded = SettingsRepository::new(dir.path()).load().expect("load v4");
 
-    assert_eq!(loaded.schema_version, 8);
+    assert_eq!(loaded.schema_version, 9);
     assert!(!loaded.bubble_enabled);
     assert_eq!(loaded.logical_position.x, 12.0);
     // A quarantine would leave the corrupt copy beside the rewritten file.
@@ -862,7 +927,7 @@ fn selected_pet_id_rejects_traversal_uppercase_and_excessive_length() {
 #[test]
 fn default_settings_select_bite_compact_and_remaining() {
     let settings = Settings::default();
-    assert_eq!(settings.schema_version, 8);
+    assert_eq!(settings.schema_version, 9);
     assert_eq!(settings.selected_pet_id, "bite");
     assert_eq!(settings.display_as, DisplayAs::Remaining);
     assert_eq!(settings.desktop_style, DesktopStyle::Compact);
@@ -899,7 +964,7 @@ fn version_seven_settings_keep_their_values_and_gain_v8_defaults() {
 
     let loaded = SettingsRepository::new(dir.path()).load().expect("load v7");
 
-    assert_eq!(loaded.schema_version, 8);
+    assert_eq!(loaded.schema_version, 9);
     assert_eq!(
         loaded.selected_providers,
         vec![Provider::Antigravity, Provider::Claude]
@@ -924,7 +989,7 @@ fn version_seven_settings_keep_their_values_and_gain_v8_defaults() {
     );
     assert!(fs::read_to_string(dir.path().join("settings.json"))
         .expect("read")
-        .contains("\"schema_version\": 8"));
+        .contains("\"schema_version\": 9"));
 }
 
 #[test]
@@ -973,7 +1038,7 @@ fn version_two_settings_carrying_the_retired_cat_pet_migrate_to_bite() {
 
     // The V2 upgrade rewrites the file, then re-reads it so the current-schema
     // pass can repair the pet id the old file carried over.
-    assert_eq!(loaded.schema_version, 8);
+    assert_eq!(loaded.schema_version, 9);
     assert_eq!(loaded.selected_pet_id, "bite");
     assert!(loaded.notification_enabled);
     assert_eq!(loaded.logical_position, LogicalPosition { x: 4.0, y: 8.0 });

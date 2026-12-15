@@ -6,6 +6,7 @@ pnpm-lock.yaml
 src-tauri/target
 .tmp-msi-build
 .claude
-# Agent scratch, git-ignored via .superpowers/sdd/.gitignore. Present only in
+# Agent scratch, git-ignored via nested .gitignore. Present only in
 # working copies, so it fails `test:ci` locally and never in CI.
 .superpowers
+.playwright-mcp

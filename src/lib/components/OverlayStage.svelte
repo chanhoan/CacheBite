@@ -10,7 +10,7 @@
     TrayStatus,
   } from '../api/gateway';
   import type { PetManifest } from '../assets/manifest';
-  import type { DesktopStyle, DisplayAs } from '../contracts/domain';
+  import type { DesktopStyle, DisplayAs, TrayExtra } from '../contracts/domain';
   import {
     beginPointer,
     classifyClick,
@@ -33,7 +33,7 @@
     type Clip,
     type WalkClip,
   } from '../motion/biteMotion';
-  import type { HostItem } from '../state/hostModel';
+  import { trayExtraText, type HostItem } from '../state/hostModel';
   import {
     ambientCopy,
     biteMood,
@@ -77,6 +77,8 @@
     fit,
     onPlacementChange,
     onTray,
+    trayExtra = 'none',
+    greet = 0,
   }: {
     rows: readonly UsageRow[];
     displayAs: DisplayAs;
@@ -102,6 +104,10 @@
     ) => Promise<OverlayPlacement>;
     onPlacementChange?: (placement: OverlayPlacement) => void;
     onTray: (status: TrayStatus) => void;
+    /** Minimal's small second tray number (Settings → Tray extra). */
+    trayExtra?: TrayExtra;
+    /** Bumped when the tray opens the popover: Bite greets it. */
+    greet?: number;
   } = $props();
 
   /** "After a reset the capsule turns green for 4 seconds." */
@@ -352,6 +358,23 @@
     if (refreshing && !severe && !dragging) untrack(() => play('nibble'));
   });
 
+  /** The tray greeting's 14 px hop (Main artboard), alongside `happy`. */
+  let hopping = $state(false);
+  const HOP_MS = 670;
+  $effect(() => {
+    if (greet === 0) return;
+    let timer: ReturnType<typeof later> | undefined;
+    untrack(() => {
+      if (severe || dragging) return;
+      play('happy');
+      hopping = true;
+      timer = later(() => (hopping = false), HOP_MS);
+    });
+    return () => {
+      if (timer !== undefined) cancel(timer);
+    };
+  });
+
   $effect(() => {
     const key = reset?.key;
     if (key === undefined) return;
@@ -513,7 +536,12 @@
       lastTray = '';
       return;
     }
-    const status = trayStatus(rows, displayAs, refreshing);
+    const status = trayStatus(
+      rows,
+      displayAs,
+      refreshing,
+      trayExtraText(host, trayExtra),
+    );
     const signature = JSON.stringify(status);
     if (signature === lastTray) return;
     lastTray = signature;
@@ -669,16 +697,18 @@
       }
     }}
   >
-    {#key clipKey}
-      <BiteSprite
-        {clip}
-        size={biteSize}
-        {manifest}
-        {assetBaseUrl}
-        {reducedMotion}
-        onclipend={clipEnded}
-      />
-    {/key}
+    <div class="hop-wrap" class:hop={hopping && !reducedMotion}>
+      {#key clipKey}
+        <BiteSprite
+          {clip}
+          size={biteSize}
+          {manifest}
+          {assetBaseUrl}
+          {reducedMotion}
+          onclipend={clipEnded}
+        />
+      {/key}
+    </div>
   </div>
 {/snippet}
 
@@ -748,6 +778,24 @@
 </div>
 
 <style>
+  .hop-wrap.hop {
+    animation: hop 670ms both;
+  }
+  @keyframes hop {
+    0%,
+    33% {
+      transform: translateY(0);
+      animation-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    55%,
+    78% {
+      transform: translateY(-14px);
+      animation-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    100% {
+      transform: translateY(0);
+    }
+  }
   .stage {
     display: inline-flex;
     /* Inline-level boxes sit on the text baseline, leaving descender space

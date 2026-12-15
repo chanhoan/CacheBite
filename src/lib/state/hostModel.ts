@@ -3,6 +3,7 @@ import type {
   HostReadingWire,
   HostVolumeWire,
 } from '../api/gateway';
+import type { TrayExtra } from '../contracts/domain';
 import type { Level } from './usageModel';
 
 /**
@@ -60,6 +61,23 @@ export function hostItems(
     item('RAM', metrics?.ram),
     item('Disk', metrics?.disk),
   ];
+}
+
+const EXTRA_LABEL: Readonly<
+  Record<Exclude<TrayExtra, 'none'>, HostItem['label']>
+> = { cpu: 'CPU', ram: 'RAM', disk: 'Disk' };
+
+/**
+ * The tray's small second number (Settings → Tray extra): the chosen reading,
+ * or nothing — never a `—` placeholder squeezed next to the main number.
+ */
+export function trayExtraText(
+  items: readonly HostItem[],
+  choice: TrayExtra,
+): string {
+  if (choice === 'none') return '';
+  const item = items.find((entry) => entry.label === EXTRA_LABEL[choice]);
+  return item && item.level !== null ? item.text : '';
 }
 
 /** The popover's Disks list: `Volume 1 · 480 / 512 GB`. */

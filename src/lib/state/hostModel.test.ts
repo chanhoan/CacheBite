@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hostItems, volumeRows } from './hostModel';
+import { hostItems, trayExtraText, volumeRows } from './hostModel';
 
 describe('host model', () => {
   it('prints CPU, RAM and Disk with the native level', () => {
@@ -57,5 +57,21 @@ describe('host model', () => {
       },
     ]);
     expect(volumeRows(null)).toEqual([]);
+  });
+});
+
+describe('tray extra', () => {
+  const items = hostItems({
+    cpu: { used_percent: 23.4, level: 'normal' },
+    ram: { used_percent: 61, level: 'normal' },
+    disk: null,
+    volumes: null,
+  });
+
+  it('shows the chosen reading and nothing for none or a missing one', () => {
+    expect(trayExtraText(items, 'cpu')).toBe('23%');
+    expect(trayExtraText(items, 'ram')).toBe('61%');
+    expect(trayExtraText(items, 'disk')).toBe('');
+    expect(trayExtraText(items, 'none')).toBe('');
   });
 });

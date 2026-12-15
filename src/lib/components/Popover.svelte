@@ -16,6 +16,7 @@
     onClose,
     onRefresh,
     onSettings,
+    embedded = false,
   }: {
     copy: PopoverCopy;
     host: readonly HostItem[];
@@ -24,24 +25,34 @@
     onClose: () => void;
     onRefresh: () => void;
     onSettings: () => void;
+    /**
+     * Inside the tray-only reveal: Minimal's Bite already stands above, so the
+     * header drops its own, and the shared surface carries the shadow.
+     */
+    embedded?: boolean;
   } = $props();
 
   const sev = (value: Level) => `var(--cb-sev-${value})`;
   const strong = (value: Level) => `var(--cb-strong-${value})`;
 </script>
 
-<div class="popover pop">
+<div class="popover pop" class:embedded>
   <div class="header">
-    {@render bite()}
+    {#if !embedded}{@render bite()}{/if}
     <div class="titles">
       <strong>{copy.title}</strong>
       <span class="secondary subtitle">{copy.subtitle}</span>
     </div>
-    <button type="button" class="close" aria-label="Close" onclick={onClose}>
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M6 6l12 12M18 6L6 18"></path>
-      </svg>
-    </button>
+    {#if !embedded}<button
+        type="button"
+        class="close"
+        aria-label="Close"
+        onclick={onClose}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M6 6l12 12M18 6L6 18"></path>
+        </svg>
+      </button>{/if}
   </div>
 
   {#if copy.loading}
@@ -137,6 +148,15 @@
     border-radius: 24px;
     font-family: var(--cb-font);
     color: var(--cb-label);
+  }
+  /* Tray only: one surface with Minimal's Bite above — no own rounding,
+     border or shadow, and the ✕ lives at the surface's top. */
+  .popover.embedded {
+    padding-top: 4px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
   }
   .secondary {
     color: var(--cb-secondary);

@@ -1,10 +1,13 @@
 pub mod collectors;
 pub mod domain;
 mod host;
+mod island;
 pub mod refresh;
 pub mod store;
 #[cfg(feature = "tauri-ipc")]
 mod tray;
+#[cfg(all(feature = "tauri-ipc", any(target_os = "macos", test)))]
+mod tray_image;
 pub mod update;
 pub mod window;
 
@@ -30,6 +33,9 @@ fn apply_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<t
         refresh::ipc::open_panel,
         refresh::placement::fit_overlay,
         tray::update_tray,
+        tray::get_tray_status,
+        island::click_island,
+        refresh::ipc::reanchor_panel,
         refresh::ipc::show_pet_menu,
         refresh::ipc::resize_panel,
         refresh::ipc::hide_panel,
@@ -57,6 +63,9 @@ fn apply_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<t
         refresh::ipc::open_panel,
         refresh::placement::fit_overlay,
         tray::update_tray,
+        tray::get_tray_status,
+        island::click_island,
+        refresh::ipc::reanchor_panel,
         refresh::ipc::show_pet_menu,
         refresh::ipc::resize_panel,
         refresh::ipc::hide_panel,
@@ -143,6 +152,10 @@ pub fn run() {
                 .load()
                 .map(|settings| settings.desktop_style)
                 .unwrap_or_default();
+            app.manage(tray::TrayStatusState::default());
+            if let Err(error) = island::install(app.handle()) {
+                eprintln!("taskbar island unavailable: {error}");
+            }
             if let Err(error) = tray::install(app.handle(), desktop_style) {
                 // Linux without an indicator host has no tray; Bite's own
                 // click still opens the popover.
@@ -151,6 +164,7 @@ pub fn run() {
             follow_overlay_with_panel(app.handle());
             let antigravity_auto = settings_repository.load().ok().is_some_and(|settings| {
                 restore_window_positions(app, &settings);
+                apply_minimal_layout(app.handle(), &settings);
                 settings
                     .selected_providers
                     .contains(&domain::Provider::Antigravity)
@@ -334,6 +348,46 @@ fn production_collectors(
 #[derive(Default)]
 struct OverlayHideGate {
     user_hidden: std::sync::atomic::AtomicBool,
+    /// Minimal → Tray only: Bite lives in the tray, so nothing may show the
+    /// overlay — not the hotkey, not fullscreen ending.
+    tray_only: std::sync::atomic::AtomicBool,
+}
+
+/// Applies the Minimal style's tray layout after load and every settings save:
+/// the tray icon or Windows taskbar island, and whether Bite stays on the
+/// desktop. Display-only; collection keeps running either way.
+pub(crate) fn apply_minimal_layout(app: &tauri::AppHandle, settings: &store::Settings) {
+    use std::sync::atomic::Ordering;
+    use tauri::Manager;
+
+    let minimal = settings.desktop_style == store::DesktopStyle::Minimal;
+    let tray_only = window::tray_only_active(
+        minimal,
+        settings.minimal_mode == store::MinimalMode::TrayOnly,
+        window::platform_os(std::env::consts::OS),
+    );
+    island::sync(app, minimal);
+    tray::sync_visibility(app, settings.desktop_style);
+    island::anchor_for_style(app);
+    let gate = app.state::<OverlayHideGate>();
+    if gate.tray_only.swap(tray_only, Ordering::SeqCst) == tray_only {
+        return;
+    }
+    let Some(overlay) = app.get_webview_window("overlay") else {
+        return;
+    };
+    if tray_only {
+        let _ = overlay.hide();
+        return;
+    }
+    #[cfg(windows)]
+    if window::foreground_window_is_fullscreen() {
+        // The fullscreen monitor shows it once fullscreen ends.
+        return;
+    }
+    if !gate.user_hidden.load(Ordering::SeqCst) {
+        let _ = overlay.show();
+    }
 }
 
 /// Hides the overlay and the panel that belongs to it.
@@ -352,6 +406,7 @@ fn hide_overlay_windows(app: &tauri::AppHandle) {
         if let Some(gate) = app.try_state::<refresh::ipc::PanelLayoutGate>() {
             gate.disarm();
         }
+        island::panel_visibility(app, false);
         let _ = panel.hide();
     }
 }
@@ -383,6 +438,17 @@ fn toggle_overlay_visibility(app: &tauri::AppHandle) {
     use tauri::Manager;
 
     let gate = app.state::<OverlayHideGate>();
+    if gate.tray_only.load(Ordering::SeqCst) {
+        // Bite lives in the tray: the hotkey opens or closes it there instead,
+        // anchored to the taskbar island or native tray icon when available.
+        match window::tray_only_hotkey_target(island::rect(app), tray::icon_rect(app)) {
+            window::TrayOnlyHotkeyTarget::Tray(rect) => {
+                refresh::ipc::toggle_panel_from_tray(app, rect)
+            }
+            window::TrayOnlyHotkeyTarget::PetFallback => refresh::ipc::toggle_panel_from_menu(app),
+        }
+        return;
+    }
     let hidden = {
         let next = !gate.user_hidden.load(Ordering::SeqCst);
         gate.user_hidden.store(next, Ordering::SeqCst);
@@ -437,13 +503,12 @@ fn start_fullscreen_monitor(app: tauri::AppHandle) {
             }
             hidden_for_fullscreen = fullscreen;
             if let Some(overlay) = app.get_webview_window("overlay") {
-                let user_hidden = app
-                    .state::<OverlayHideGate>()
-                    .user_hidden
-                    .load(Ordering::SeqCst);
+                let gate = app.state::<OverlayHideGate>();
+                let user_hidden = gate.user_hidden.load(Ordering::SeqCst);
+                let tray_only = gate.tray_only.load(Ordering::SeqCst);
                 let _ = if fullscreen {
                     overlay.hide()
-                } else if window::should_restore_overlay_after_fullscreen(user_hidden) {
+                } else if window::should_restore_overlay_after_fullscreen(user_hidden, tray_only) {
                     overlay.show()
                 } else {
                     Ok(())
@@ -454,6 +519,7 @@ fn start_fullscreen_monitor(app: tauri::AppHandle) {
                     if let Some(gate) = app.try_state::<refresh::ipc::PanelLayoutGate>() {
                         gate.disarm();
                     }
+                    island::panel_visibility(&app, false);
                     let _ = panel.hide();
                 }
             }

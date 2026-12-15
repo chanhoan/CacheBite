@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::{path_lock, quarantine, write_json_atomically};
 use crate::domain::{is_valid_group_name, is_valid_pet_id, Provider};
 
-const SETTINGS_SCHEMA_VERSION: u32 = 8;
+const SETTINGS_SCHEMA_VERSION: u32 = 9;
 
 /// The only bundled mascot since v2 retired tabby, corgi and momo.
 const DEFAULT_PET_ID: &str = "bite";
@@ -57,6 +57,28 @@ pub enum Appearance {
     Dark,
 }
 
+/// Where Bite lives in the Minimal style (Settings → Minimal → Bite).
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MinimalMode {
+    /// Bite on the desktop, the number in the tray.
+    #[default]
+    Desktop,
+    /// Only the tray; clicking it opens Bite and the popover together.
+    TrayOnly,
+}
+
+/// The small second number beside the tray's main one (Settings → Tray extra).
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrayExtra {
+    #[default]
+    None,
+    Cpu,
+    Ram,
+    Disk,
+}
+
 const MAX_SELECTED_PROVIDERS: usize = 3;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -90,6 +112,11 @@ pub struct Settings {
     pub appearance: Appearance,
     /// Whether Bite may pick the walk clips (Settings → Let Bite wander).
     pub bite_wander: bool,
+    /// v9. Defaulted so a v8 file still parses and upgrades in place.
+    #[serde(default)]
+    pub minimal_mode: MinimalMode,
+    #[serde(default)]
+    pub tray_extra: TrayExtra,
     pub logical_position: LogicalPosition,
 }
 
@@ -108,6 +135,8 @@ impl Default for Settings {
             desktop_style: DesktopStyle::default(),
             appearance: Appearance::default(),
             bite_wander: true,
+            minimal_mode: MinimalMode::default(),
+            tray_extra: TrayExtra::default(),
             logical_position: LogicalPosition::default(),
         }
     }
@@ -289,11 +318,26 @@ impl SettingsRepository {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Settings::default()),
             Err(error) => return Err(error),
         };
-        if let Ok(settings) = serde_json::from_slice::<Settings>(&bytes) {
+        if let Ok(parsed) = serde_json::from_slice::<Settings>(&bytes) {
+            // v8 is v9 minus two defaulted fields: upgrade it in place.
+            let upgraded = parsed.schema_version == 8;
+            let settings = Settings {
+                schema_version: if upgraded {
+                    SETTINGS_SCHEMA_VERSION
+                } else {
+                    parsed.schema_version
+                },
+                ..parsed
+            };
             if validate(&settings).is_ok() {
-                if RETIRED_PET_IDS.contains(&settings.selected_pet_id.as_str()) {
+                let retired = RETIRED_PET_IDS.contains(&settings.selected_pet_id.as_str());
+                if retired || upgraded {
                     let migrated = Settings {
-                        selected_pet_id: DEFAULT_PET_ID.into(),
+                        selected_pet_id: if retired {
+                            DEFAULT_PET_ID.into()
+                        } else {
+                            settings.selected_pet_id
+                        },
                         ..settings
                     };
                     write_json_atomically(&self.path, &migrated)?;

@@ -377,6 +377,7 @@ describe(`CacheBite native ${expectedMode} composition smoke`, () => {
     });
     await expectForbidden('update_tray', {
       title: '19%',
+      extra: '',
       tooltip: 'CacheBite',
       busy: false,
     });
@@ -415,6 +416,7 @@ describe(`CacheBite native ${expectedMode} composition smoke`, () => {
     expect(
       await invokeFromCurrentWindow('update_tray', {
         title: '123456789',
+        extra: '',
         tooltip: '',
         busy: false,
       }),
@@ -580,9 +582,11 @@ describe(`CacheBite native ${expectedMode} composition smoke`, () => {
       );
     };
 
+    // The Version row lives on the General tab.
     const openSettings = async () => {
       await $('button=Settings').click();
       await expect($('.settings')).toExist();
+      await $('button=General').click();
     };
 
     it('reports the running version through the panel', async () => {
