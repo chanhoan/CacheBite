@@ -111,13 +111,16 @@
       class:dimmed={capsule.dimmed}
       style:color={surfaceState === 'reset'
         ? 'var(--cb-sev-ok)'
-        : strong(capsule.valueLevel)}>{capsule.value}</span
+        : strong(capsule.valueLevel)}
     >
+      {capsule.value}
+    </span>
   {/if}
   <div class="capsule-text">
     <span class="capsule-title">{capsule.title}</span>
-    {#if capsule.sub}<span class="secondary capsule-sub">{capsule.sub}</span
-      >{/if}
+    {#if capsule.sub}<span class="secondary capsule-sub">
+        {capsule.sub}
+      </span>{/if}
   </div>
   {#if dots.length > 1}
     <div class="dots" aria-hidden="true">
@@ -159,9 +162,9 @@
     >
       {@render bite()}
       {#if walking}
-        <span class="trail" aria-hidden="true" style="{trailSide}: -30px"
-          >· · ·</span
-        >
+        <span class="trail" aria-hidden="true" style="{trailSide}: -30px">
+          · · ·
+        </span>
       {/if}
     </div>
   </div>
@@ -215,14 +218,15 @@
                   style:background={row.dot}
                 ></span>
                 <span class="name">{row.name}</span>
-                {#if row.meta}<span class="secondary meta">{row.meta}</span
-                  >{/if}
+                {#if row.meta}<span class="secondary meta">
+                    {row.meta}
+                  </span>{/if}
               </div>
               {#each row.meters as meter (meter.window)}
                 <div class="meter-row">
-                  <span class="secondary label"
-                    >{meter.window === 'session' ? '5-hour' : 'Weekly'}</span
-                  >
+                  <span class="secondary label">
+                    {meter.window === 'session' ? '5-hour' : 'Weekly'}
+                  </span>
                   <div class="meter bar">
                     <span
                       style:width="{meter.shownPercent}%"

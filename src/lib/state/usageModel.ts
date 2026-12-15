@@ -535,16 +535,20 @@ export function trayStatus(
   rows: readonly UsageRow[],
   displayAs: DisplayAs,
   busy: boolean,
+  /** The chosen host reading beside the number (Settings → Tray extra). */
+  extra = '',
 ): {
   readonly title: string;
+  readonly extra: string;
   readonly tooltip: string;
   readonly busy: boolean;
 } {
   const top = primaryLimit(rows);
-  if (!top) return { title: '', tooltip: 'CacheBite', busy };
+  if (!top) return { title: '', extra: '', tooltip: 'CacheBite', busy };
   const value = `${top.meter.shownPercent}%`;
   return {
     title: value,
+    extra,
     tooltip: `${top.name} ${windowName(top.meter.window)} · ${value} ${readingWord(displayAs)}`,
     busy,
   };

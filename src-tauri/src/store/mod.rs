@@ -8,7 +8,8 @@ pub use pets::{
     bundled_manifest_info, BundledPetInfo, PetPackage, PetPackageRepository, PetSummary,
 };
 pub use settings::{
-    Appearance, DesktopStyle, DisplayAs, LogicalPosition, Settings, SettingsRepository,
+    Appearance, DesktopStyle, DisplayAs, LogicalPosition, MinimalMode, Settings,
+    SettingsRepository, TrayExtra,
 };
 pub use snapshots::{OutcomeMetadata, ProviderRecord, SnapshotRepository, SnapshotStore};
 

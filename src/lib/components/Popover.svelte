@@ -16,6 +16,7 @@
     onClose,
     onRefresh,
     onSettings,
+    embedded = false,
   }: {
     copy: PopoverCopy;
     host: readonly HostItem[];
@@ -24,24 +25,34 @@
     onClose: () => void;
     onRefresh: () => void;
     onSettings: () => void;
+    /**
+     * Inside the tray-only reveal: Minimal's Bite already stands above, so the
+     * header drops its own, and the shared surface carries the shadow.
+     */
+    embedded?: boolean;
   } = $props();
 
   const sev = (value: Level) => `var(--cb-sev-${value})`;
   const strong = (value: Level) => `var(--cb-strong-${value})`;
 </script>
 
-<div class="popover pop">
+<div class="popover pop" class:embedded>
   <div class="header">
-    {@render bite()}
+    {#if !embedded}{@render bite()}{/if}
     <div class="titles">
       <strong>{copy.title}</strong>
       <span class="secondary subtitle">{copy.subtitle}</span>
     </div>
-    <button type="button" class="close" aria-label="Close" onclick={onClose}>
-      <svg viewBox="0 0 24 24" aria-hidden="true"
-        ><path d="M6 6l12 12M18 6L6 18"></path></svg
+    {#if !embedded}<button
+        type="button"
+        class="close"
+        aria-label="Close"
+        onclick={onClose}
       >
-    </button>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M6 6l12 12M18 6L6 18"></path>
+        </svg>
+      </button>{/if}
   </div>
 
   {#if copy.loading}
@@ -60,22 +71,22 @@
         style:opacity={tile.dimmed ? 0.55 : 1}
       >
         <div class="lead">
-          <span class="name"
-            ><span
+          <span class="name">
+            <span
               class="dot"
               style:width="8px"
               style:height="8px"
               style:background={tile.dot}
-            ></span>{tile.name}</span
-          >
+            ></span>{tile.name}
+          </span>
           {#if tile.big && tile.bigLabel}
-            <span class="num big" style:color={strong(tile.big.level)}
-              >{tile.big.shownPercent}%</span
-            >
+            <span class="num big" style:color={strong(tile.big.level)}>
+              {tile.big.shownPercent}%
+            </span>
             <span class="secondary small nowrap">{tile.bigLabel}</span>
-            {#if tile.status}<span class="secondary small nowrap"
-                >{tile.status}</span
-              >{/if}
+            {#if tile.status}<span class="secondary small nowrap">
+                {tile.status}
+              </span>{/if}
           {:else if tile.meta}
             <span class="secondary small">{tile.meta}</span>
           {/if}
@@ -112,17 +123,16 @@
 
   <div class="actions">
     <button type="button" class="action" onclick={onRefresh}>
-      <svg viewBox="0 0 24 24" aria-hidden="true" class="icon refresh"
-        ><path d="M20 12a8 8 0 1 1-2.34-5.66"></path><path d="M20 4v5h-5"
-        ></path></svg
-      >Refresh now
+      <svg viewBox="0 0 24 24" aria-hidden="true" class="icon refresh">
+        <path d="M20 12a8 8 0 1 1-2.34-5.66"></path><path d="M20 4v5h-5"></path>
+      </svg>Refresh now
     </button>
     <button type="button" class="action" onclick={onSettings}>
-      <svg viewBox="0 0 24 24" aria-hidden="true" class="icon gear"
-        ><circle cx="12" cy="12" r="3"></circle><path
+      <svg viewBox="0 0 24 24" aria-hidden="true" class="icon gear">
+        <circle cx="12" cy="12" r="3"></circle><path
           d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"
-        ></path></svg
-      >Settings
+        ></path>
+      </svg>Settings
     </button>
   </div>
 </div>
@@ -138,6 +148,15 @@
     border-radius: 24px;
     font-family: var(--cb-font);
     color: var(--cb-label);
+  }
+  /* Tray only: one surface with Minimal's Bite above — no own rounding,
+     border or shadow, and the ✕ lives at the surface's top. */
+  .popover.embedded {
+    padding-top: 4px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
   }
   .secondary {
     color: var(--cb-secondary);

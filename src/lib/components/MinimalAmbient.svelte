@@ -1,6 +1,20 @@
+<script lang="ts" module>
+  import type { AmbientCopy } from '../state/usageModel';
+
+  /** Minimal's glow per severity; the tray-only reveal reuses it. */
+  export const GLOW: Readonly<Record<AmbientCopy['glow'], string>> = {
+    none: 'transparent',
+    ok: 'radial-gradient(ellipse at center, rgb(52 199 89 / 38%) 0, transparent 70%)',
+    warn: 'radial-gradient(ellipse at center, rgb(255 149 0 / 48%) 0, transparent 70%)',
+    critical:
+      'radial-gradient(ellipse at center, rgb(255 59 48 / 50%) 0, transparent 70%)',
+    reset:
+      'radial-gradient(ellipse at center, rgb(52 199 89 / 60%) 0, transparent 72%)',
+  };
+</script>
+
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import type { AmbientCopy } from '../state/usageModel';
 
   /**
    * The Minimal style (Ambient artboard): only Bite on the desktop, standing
@@ -28,15 +42,6 @@
     bite: Snippet;
   } = $props();
 
-  const GLOW: Readonly<Record<AmbientCopy['glow'], string>> = {
-    none: 'transparent',
-    ok: 'radial-gradient(ellipse at center, rgb(52 199 89 / 38%) 0, transparent 70%)',
-    warn: 'radial-gradient(ellipse at center, rgb(255 149 0 / 48%) 0, transparent 70%)',
-    critical:
-      'radial-gradient(ellipse at center, rgb(255 59 48 / 50%) 0, transparent 70%)',
-    reset:
-      'radial-gradient(ellipse at center, rgb(52 199 89 / 60%) 0, transparent 72%)',
-  };
   const BADGE: Readonly<Record<AmbientCopy['glow'], string>> = {
     none: '#6e6e73',
     ok: 'var(--cb-badge-ok)',
@@ -57,8 +62,10 @@
     <span
       class="trail"
       aria-hidden="true"
-      style:left="{walkingLeft ? biteLeft + 78 : biteLeft - 30}px">· · ·</span
+      style:left="{walkingLeft ? biteLeft + 78 : biteLeft - 30}px"
     >
+      · · ·
+    </span>
   {/if}
   <div
     class="bite-slot"
@@ -74,8 +81,10 @@
     <span
       class="badge num"
       style:left="{biteLeft + 58}px"
-      style:background={BADGE[copy.glow]}>{copy.badge}</span
+      style:background={BADGE[copy.glow]}
     >
+      {copy.badge}
+    </span>
   {/if}
 </div>
 

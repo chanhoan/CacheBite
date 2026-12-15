@@ -551,8 +551,90 @@ fn a_visible_or_pending_panel_is_hidden_and_a_hidden_one_is_shown() {
 
 #[test]
 fn fullscreen_exit_does_not_restore_a_hotkey_hidden_overlay() {
-    assert!(should_restore_overlay_after_fullscreen(false));
-    assert!(!should_restore_overlay_after_fullscreen(true));
+    assert!(should_restore_overlay_after_fullscreen(false, false));
+    assert!(!should_restore_overlay_after_fullscreen(true, false));
+}
+
+#[test]
+fn fullscreen_exit_does_not_restore_a_tray_only_overlay() {
+    assert!(!should_restore_overlay_after_fullscreen(false, true));
+    assert!(!should_restore_overlay_after_fullscreen(true, true));
+}
+
+#[test]
+fn tray_only_needs_minimal_and_a_clickable_tray() {
+    assert!(tray_only_active(true, true, "windows"));
+    assert!(tray_only_active(true, true, "macos"));
+    assert!(!tray_only_active(true, true, "linux"));
+    assert!(!tray_only_active(false, true, "windows"));
+    assert!(!tray_only_active(true, false, "macos"));
+}
+
+#[test]
+fn tray_only_hotkey_uses_native_tray_rect_when_no_island_is_active() {
+    let primary_area = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 1920.0,
+        height: 1032.0,
+    };
+    let tray_icon = Rect {
+        x: 1740.0,
+        y: 1040.0,
+        width: 24.0,
+        height: 24.0,
+    };
+    let island = Rect {
+        x: 1620.0,
+        y: 1040.0,
+        width: 84.0,
+        height: 32.0,
+    };
+    // Even if Bite's hidden overlay was left on a second monitor (negative X),
+    // the hotkey with no island routes through the native tray rect on primary.
+    let target = tray_only_hotkey_target(None, Some(tray_icon));
+    assert_eq!(target, TrayOnlyHotkeyTarget::Tray(tray_icon));
+    if let TrayOnlyHotkeyTarget::Tray(anchor) = target {
+        let placed = place_by_tray(
+            anchor,
+            Size {
+                width: 340.0,
+                height: 460.0,
+            },
+            primary_area,
+            1.0,
+        );
+        assert!(placed.rect.x >= primary_area.x);
+        assert!(placed.rect.x + placed.rect.width <= primary_area.x + primary_area.width);
+    }
+    assert_eq!(
+        tray_only_hotkey_target(Some(island), Some(tray_icon)),
+        TrayOnlyHotkeyTarget::Tray(island),
+    );
+    assert_eq!(
+        tray_only_hotkey_target(None, None),
+        TrayOnlyHotkeyTarget::PetFallback,
+    );
+}
+
+#[test]
+fn the_island_reads_only_the_tray_status_and_reports_its_click() {
+    assert!(command_allowed("island", NativeCommand::GetTrayStatus));
+    assert!(command_allowed("island", NativeCommand::ClickIsland));
+    for command in [
+        NativeCommand::GetSettings,
+        NativeCommand::UpdateSettings,
+        NativeCommand::TogglePanel,
+        NativeCommand::UpdateTray,
+        NativeCommand::Quit,
+    ] {
+        assert!(!command_allowed("island", command));
+    }
+    assert!(!command_allowed("overlay", NativeCommand::ClickIsland));
+    assert!(command_allowed("panel", NativeCommand::ReanchorPanel));
+    assert!(!command_allowed("overlay", NativeCommand::ReanchorPanel));
+    assert!(!command_allowed("island", NativeCommand::ReanchorPanel));
+    assert!(!command_allowed("panel", NativeCommand::GetTrayStatus));
 }
 
 #[test]
@@ -662,4 +744,83 @@ impl AutostartAdapter for FakeAutostart {
         self.enable_calls += 1;
         Ok(())
     }
+}
+
+#[test]
+fn a_tray_popover_hangs_below_the_menu_bar_with_its_right_edge_past_the_item() {
+    // macOS-like: menu bar at the top, work area starts under it.
+    let area = Rect {
+        x: 0.0,
+        y: 28.0,
+        width: 1440.0,
+        height: 872.0,
+    };
+    let tray = Rect {
+        x: 1240.0,
+        y: 3.0,
+        width: 62.0,
+        height: 22.0,
+    };
+    let placed = place_by_tray(
+        tray,
+        Size {
+            width: 340.0,
+            height: 500.0,
+        },
+        area,
+        1.0,
+    );
+    assert_eq!(placed.rect.x, 1302.0 + TRAY_RIGHT_OVERHANG - 340.0);
+    assert_eq!(placed.rect.y, 28.0 + TRAY_GAP_BELOW);
+    assert_eq!(placed.vertical, VerticalSide::Down);
+}
+
+#[test]
+fn a_tray_popover_stands_above_the_taskbar_and_stays_on_screen() {
+    // Windows-like: taskbar at the bottom, island near the right edge.
+    let area = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 1920.0,
+        height: 1032.0,
+    };
+    let island = Rect {
+        x: 1530.0,
+        y: 1040.0,
+        width: 92.0,
+        height: 32.0,
+    };
+    let placed = place_by_tray(
+        island,
+        Size {
+            width: 340.0,
+            height: 600.0,
+        },
+        area,
+        1.0,
+    );
+    assert_eq!(
+        placed.rect.x + placed.rect.width,
+        1622.0 + TRAY_RIGHT_OVERHANG
+    );
+    assert_eq!(placed.rect.y + placed.rect.height, 1032.0 - TRAY_GAP_ABOVE);
+    assert_eq!(placed.vertical, VerticalSide::Up);
+
+    // An item at the far right edge cannot push the popover off screen.
+    let edge = Rect {
+        x: 1900.0,
+        y: 1040.0,
+        width: 20.0,
+        height: 32.0,
+    };
+    let clamped = place_by_tray(
+        edge,
+        Size {
+            width: 340.0,
+            height: 600.0,
+        },
+        area,
+        2.0,
+    );
+    assert!(clamped.rect.x + clamped.rect.width <= 1920.0 - PLACEMENT_MARGIN * 2.0);
 }

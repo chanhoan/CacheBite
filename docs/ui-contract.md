@@ -14,9 +14,9 @@
 | provider 선택 | Claude·Codex·Antigravity 중 **1~3개를 순서대로** 선택한다(빈 선택 불가). Settings에서 드래그 또는 `Alt/Option + ↑ ↓`로 정한 **첫 번째(최상단) provider**가 메인 한도다. Compact 캡슐·Minimal(빛·배지·트레이)·Bite 무드·알림(§7)이 이 첫 provider를 따르며, 데이터가 없으면 하위 provider로 대체하지 않고 첫 provider 상태를 그대로 표시한다. |
 | 상태 구조 | **이중 축.** 5시간 창과 주간 창이 각각 독립 심각도를 가진다. 한 provider 안에서는 더 빠듯한 창(동률이면 주간)을 쓴다. 여러 provider를 함께 보여 주는 Compact 확장 카드 헤더·팝오버 헤더·D1 자동 펼침은 선택한 provider 전체의 **가장 빠듯한 한도(tightest)** 를 쓴다. |
 | 색과 숫자 | 색은 항상 **쓴 비율**, 숫자는 `display_as`(남은/쓴 비율). 표시 선호는 수집·갱신·알림에 닿지 않는다. |
-| Desktop style | Compact·Full·Minimal 세 가지(§4). 팝오버는 세 스타일이 함께 쓴다(§5). |
+| Desktop style | Compact·Full·Minimal 세 가지(§4). 팝오버는 세 스타일이 함께 쓴다(§5). Minimal은 `Bite`(On desktop / Tray only)와 `Tray extra`(None / CPU / RAM / Disk) 두 하위 옵션을 가진다. |
 | D1 자동 펼침 | 한도가 80%·90%를 처음 넘으면 Compact 카드가 6초 펼쳐진다. |
-| D2 트레이 | Minimal에서만 트레이/메뉴 막대에 숫자를 비춘다. macOS는 title, Windows는 tooltip. |
+| D2 트레이 | Minimal에서만 트레이/메뉴 막대에 숫자를 비춘다. macOS는 메뉴 막대 템플릿 이미지(CoreText로 SF Pro 메인 숫자 + 작은 보조 숫자 합성), Windows는 작업 표시줄 안의 섬(`island`, 붙지 못하면 트레이 아이콘 + tooltip). `Tray extra`를 고르면 CPU/RAM/Disk 하나를 작고 흐린 숫자로 덧붙인다. 툴팁은 그대로다. |
 | D3 포인터 | 단일 클릭 = 열기(Compact 카드 고정 / 팝오버 열기), 더블클릭 = 팝오버 토글, 우클릭 = 네이티브 메뉴. |
 | D4 펫 | Bite 하나만 번들한다. 펫 선택기는 없다. |
 | E2 데이터 없음 | 어떤 provider도 숫자가 없고 확인 중도 아니면 캡슐이 첫 provider 상태를 이름으로 보여 준다: `Claude · Sign in needed` / `Open for details`. 하나라도 확인 중이면 `Checking…`. |
@@ -161,7 +161,8 @@ ProviderUiSnapshot = ProviderUsageSnapshot +
 
 - Bite(76 px)가 240 × 120 px 빛 안에 선다. 빛 색 = 최상단 provider(`primaryLimit`) 심각도, 리셋 직후 `reset`. 최상단 provider가 stale/offline일 때만 빛을 흐리고, 숫자가 없으면 빛·배지·트레이를 비운다.
 - 배지는 한도가 **70% 이상 쓰였을 때만** 숫자를 보인다.
-- 트레이(D2)가 같은 숫자를 비춘다. 트레이 클릭은 아이콘 옆에서 팝오버를 토글한다.
+- 트레이(D2)가 같은 숫자를 비춘다. 트레이 클릭은 아이콘 옆에서 팝오버를 토글하고, 화면의 Bite가 `happy`로 반긴다(warn·critical 중엔 생략).
+- **Tray only**: 화면에서 Bite를 숨긴다(단축키·전체 화면 해제로도 다시 나오지 않음). 트레이 클릭 시 Minimal의 빛·Bite가 팝오버 위에 붙은 한 장의 표면이 트레이 모서리에서 한 번에 펼쳐지고(macOS 아래로, Windows 위로) Bite가 바로 `happy`를 한다. 모션 줄이기면 펼침 없이 나타난다. 단축키는 이 모드에서 팝오버를 연다/닫는다. Linux는 트레이 클릭이 없어 무시한다.
 
 ### 4.4 포인터 (D3)
 
@@ -205,6 +206,16 @@ States 아트보드 "How a clip is picked" 순서를 따른다(`motion/biteMotio
 
 - 숫자가 없는 타일은 안내 문구를 보인다: `Sign in to the {CLI} CLI` + 로그인 명령, 쿼터 없음 안내, 오류 안내(§1.2, `systemGuidance.ts`).
 - 팝오버는 `✕`, 더블클릭, 트레이 클릭, 단축키로만 닫힌다. 포커스 이탈로 닫히지 않는다.
+
+### 5.0 Settings 구성
+
+Settings는 1080p에서도 한 화면에 들어오도록 상단 세그먼트로 세 페이지를 나눈다. 행·그룹 디자인은 그대로다.
+
+| 탭 | 그룹 |
+| --- | --- |
+| Style | Desktop style, Minimal(Minimal일 때만: `Bite` On desktop / Tray only, `Tray extra` None / CPU / RAM / Disk), Display |
+| Providers | Providers(순서·Model group), Alerts |
+| General | Bite, General(Open at login, Show / hide, Version), `Quit CacheBite` |
 
 ### 5.1 업데이트 표시
 

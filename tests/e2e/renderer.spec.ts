@@ -417,6 +417,7 @@ describe('CacheBite v2 popover', () => {
     await expect($('.settings')).toHaveText(
       expect.stringContaining('DESKTOP STYLE'),
     );
+    await $('button=Providers').click();
     await expect($('[role="switch"][aria-label="Show Antigravity"]')).toExist();
     await $('button=‹ Back').click();
     await expect($('.popover')).toBeDisplayed();
@@ -426,6 +427,7 @@ describe('CacheBite v2 popover', () => {
     await panel('providers=3');
     await $('button=Settings').click();
     await $('.settings').waitForDisplayed();
+    await $('button=Providers').click();
     expect(await texts('.row.provider .text')).toEqual([
       'Claude',
       'Codex',
@@ -519,6 +521,7 @@ describe('CacheBite v2 popover', () => {
       await $('.settings').waitForDisplayed();
 
       // Choose the long real-world Antigravity group name.
+      await $('button=Providers').click();
       await $('.row.link').click();
       await $('button=Claude and GPT models').click();
       await $('.row.link').waitForDisplayed();
@@ -538,14 +541,6 @@ describe('CacheBite v2 popover', () => {
           };
         });
 
-        const updateBtn = document.querySelector<HTMLElement>('button.update')!;
-        const updateRow = updateBtn.closest<HTMLElement>('.row')!;
-        const updateRect = updateBtn.getBoundingClientRect();
-        const updateRowRect = updateRow.getBoundingClientRect();
-        const updateRange = document.createRange();
-        updateRange.selectNodeContents(updateBtn);
-        const updateLines = updateRange.getClientRects().length;
-
         return {
           mainScrollsSideways: main.scrollWidth > main.clientWidth,
           groupRowScrollsSideways:
@@ -554,6 +549,20 @@ describe('CacheBite v2 popover', () => {
           groupInnerRight,
           groupChildOverflows: groupChildren.some((c) => c.overflows),
           groupText: groupRow.textContent ?? '',
+        };
+      });
+      await $('button=General').click();
+      const update = await browser.execute(() => {
+        const updateBtn = document.querySelector<HTMLElement>('button.update')!;
+        const updateRow = updateBtn.closest<HTMLElement>('.row')!;
+        const updateRect = updateBtn.getBoundingClientRect();
+        const updateRowRect = updateRow.getBoundingClientRect();
+        const updateRange = document.createRange();
+        updateRange.selectNodeContents(updateBtn);
+        const updateLines = updateRange.getClientRects().length;
+        const main = document.querySelector<HTMLElement>('main')!;
+        return {
+          mainScrollsSideways: main.scrollWidth > main.clientWidth,
           updateLines,
           updateRight: updateRect.right,
           updateRowRight: updateRowRect.right,
@@ -570,10 +579,11 @@ describe('CacheBite v2 popover', () => {
         layout.groupInnerRight + 1,
       );
 
-      expect(layout.updateText).toBe('Update available — 0.2.0-beta.2');
-      expect(layout.updateLines).toBe(1);
-      expect(layout.updateOverflows).toBe(false);
-      expect(layout.updateRight).toBeLessThanOrEqual(layout.updateRowRight + 1);
+      expect(update.mainScrollsSideways).toBe(false);
+      expect(update.updateText).toBe('Update available — 0.2.0-beta.2');
+      expect(update.updateLines).toBe(1);
+      expect(update.updateOverflows).toBe(false);
+      expect(update.updateRight).toBeLessThanOrEqual(update.updateRowRight + 1);
     } finally {
       await browser.setWindowSize(original.width, original.height);
     }
