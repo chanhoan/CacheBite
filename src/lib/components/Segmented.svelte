@@ -22,8 +22,10 @@
       role="radio"
       class:on={option.value === value}
       aria-checked={option.value === value}
-      onclick={() => onchange(option.value)}>{option.label}</button
+      onclick={() => onchange(option.value)}
     >
+      {option.label}
+    </button>
   {/each}
 </div>
 

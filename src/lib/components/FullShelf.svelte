@@ -61,8 +61,10 @@
     <span
       class="trail"
       aria-hidden="true"
-      style:left="{walkingLeft ? biteLeft + 68 : biteLeft - 28}px">· · ·</span
+      style:left="{walkingLeft ? biteLeft + 68 : biteLeft - 28}px"
     >
+      · · ·
+    </span>
   {/if}
   <section class="glass panel" aria-label="Usage">
     {#if single}
@@ -76,21 +78,22 @@
             style:background={column.dot}
           ></span>
           <span class="name">{column.name}</span>
-          {#if column.meta}<span class="secondary meta">{column.meta}</span
-            >{/if}
+          {#if column.meta}<span class="secondary meta">
+              {column.meta}
+            </span>{/if}
         </div>
         {#if column.big && column.bigLabel}
           <div class="big-line">
-            <span class="num big" style:color={strong(column.big.level)}
-              >{column.big.shownPercent}%</span
-            >
+            <span class="num big" style:color={strong(column.big.level)}>
+              {column.big.shownPercent}%
+            </span>
             <span class="secondary big-label">{column.bigLabel}</span>
           </div>
           {#each column.meters as meter (meter.window)}
             <div class="bar-row">
-              <span class="secondary label"
-                >{meter.window === 'session' ? '5-hour' : 'Weekly'}</span
-              >
+              <span class="secondary label">
+                {meter.window === 'session' ? '5-hour' : 'Weekly'}
+              </span>
               <div class="meter bar">
                 <span
                   style:width="{meter.shownPercent}%"
@@ -113,14 +116,14 @@
       >
         {#each copy.columns as column (column.provider)}
           <div class="column" style:opacity={column.dimmed ? 0.45 : 1}>
-            <span class="column-name"
-              ><span
+            <span class="column-name">
+              <span
                 class="dot"
                 style:width="7px"
                 style:height="7px"
                 style:background={column.dot}
-              ></span>{column.name}</span
-            >
+              ></span>{column.name}
+            </span>
             {#if column.meters.length > 0}
               <div class="caps">
                 {#each column.meters as meter (meter.window)}
@@ -132,9 +135,9 @@
                       ></span>
                     </div>
                     <span class="num value">{meter.shownPercent}%</span>
-                    <span class="secondary short"
-                      >{meter.window === 'session' ? '5H' : 'WK'}</span
-                    >
+                    <span class="secondary short">
+                      {meter.window === 'session' ? '5H' : 'WK'}
+                    </span>
                   </div>
                 {/each}
               </div>
@@ -163,10 +166,10 @@
     {/if}
     <div class="footer secondary">
       {#each host as item (item.label)}
-        <span class="num"
-          >{item.label}
-          <strong style:color={hostColor(item.level)}>{item.text}</strong></span
-        >
+        <span class="num">
+          {item.label}
+          <strong style:color={hostColor(item.level)}>{item.text}</strong>
+        </span>
       {/each}
       {#if copy.footer}<span>{copy.footer}</span>{/if}
     </div>

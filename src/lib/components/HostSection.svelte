@@ -18,9 +18,9 @@
     {#each items as item (item.label)}
       <div class="tile">
         <span class="secondary label">{item.label}</span>
-        <span class="num value" style:color={strong(item.level)}
-          >{item.text}</span
-        >
+        <span class="num value" style:color={strong(item.level)}>
+          {item.text}
+        </span>
         <div class="meter bar">
           <span
             style:width="{item.widthPercent}%"
