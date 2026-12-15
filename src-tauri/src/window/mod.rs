@@ -81,6 +81,9 @@ pub enum NativeCommand {
     GetUpdateState,
     CheckForUpdate,
     InstallUpdate,
+    GetTrayStatus,
+    ClickIsland,
+    ReanchorPanel,
 }
 
 pub fn command_allowed(window_label: &str, command: NativeCommand) -> bool {
@@ -121,6 +124,15 @@ pub fn command_allowed(window_label: &str, command: NativeCommand) -> bool {
                 | NativeCommand::GetUpdateState
                 | NativeCommand::CheckForUpdate
                 | NativeCommand::InstallUpdate
+                // `‹ Back` after a style change re-opens the popover at its
+                // new anchor.
+                | NativeCommand::ReanchorPanel
+        ),
+        // The Windows taskbar island only draws the tray status and reports
+        // its own click; it can read nothing else and change nothing else.
+        "island" => matches!(
+            command,
+            NativeCommand::GetTrayStatus | NativeCommand::ClickIsland
         ),
         _ => false,
     }
@@ -206,10 +218,39 @@ pub fn hide_show_hotkey_capability<E>(registration: Result<(), E>) -> Capability
 }
 
 /// Whether the overlay should be shown again when fullscreen ends. `false` when
-/// the user explicitly hid it via the hide/show hotkey — fullscreen exiting must
-/// not silently reverse that.
-pub fn should_restore_overlay_after_fullscreen(user_hidden: bool) -> bool {
-    !user_hidden
+/// the user explicitly hid it via the hide/show hotkey, or when Bite lives in
+/// the tray (Minimal → Tray only) — fullscreen exiting must not reverse either.
+pub fn should_restore_overlay_after_fullscreen(user_hidden: bool, tray_only: bool) -> bool {
+    !user_hidden && !tray_only
+}
+
+/// Whether Bite leaves the desktop for the tray. Linux delivers no tray clicks,
+/// so there the tray could never bring Bite back and the setting is ignored.
+pub fn tray_only_active(minimal: bool, tray_only_mode: bool, os: &str) -> bool {
+    minimal && tray_only_mode && os != "linux"
+}
+
+/// Where the hide/show hotkey routes while Minimal → Tray only is active.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TrayOnlyHotkeyTarget {
+    /// Toggle the popover anchored to the taskbar island or native tray icon
+    /// and emit the tray-opened greeting.
+    Tray(Rect),
+    /// Neither tray rect is reported by the OS; fall back to the pet toggle.
+    PetFallback,
+}
+
+/// Routes the hide/show hotkey in Tray only mode: prefer the active taskbar
+/// island, then the native tray icon rect when available, and fall back to the
+/// hidden pet only when neither rect exists.
+pub fn tray_only_hotkey_target(
+    island_rect: Option<Rect>,
+    tray_icon_rect: Option<Rect>,
+) -> TrayOnlyHotkeyTarget {
+    match island_rect.or(tray_icon_rect) {
+        Some(rect) => TrayOnlyHotkeyTarget::Tray(rect),
+        None => TrayOnlyHotkeyTarget::PetFallback,
+    }
 }
 
 pub trait PlatformWindowAdapter {
@@ -498,6 +539,54 @@ pub struct Placement {
     pub rect: Rect,
     pub horizontal: HorizontalSide,
     pub vertical: VerticalSide,
+}
+
+/// How far the popover's right edge reaches past the tray item's, in logical
+/// pixels (the tray artboards: 16 on macOS, 18 on Windows).
+pub const TRAY_RIGHT_OVERHANG: f64 = if cfg!(target_os = "macos") {
+    16.0
+} else {
+    18.0
+};
+/// Gap between the menu bar and a popover hanging below it.
+pub const TRAY_GAP_BELOW: f64 = 6.0;
+/// Gap between the taskbar and a popover standing above it.
+pub const TRAY_GAP_ABOVE: f64 = 8.0;
+
+/// Opens the popover from a tray item the way a menu-bar extra does: right
+/// edge just past the item, hanging below a top bar or standing above a
+/// bottom one, and kept inside the work area. `scale` converts the logical
+/// gaps; every rect is physical.
+pub fn place_by_tray(tray: Rect, size: Size, area: Rect, scale: f64) -> Placement {
+    let margin = PLACEMENT_MARGIN * scale;
+    let width = size.width.min(area.width - 2.0 * margin).max(0.0);
+    let height = size.height.min(area.height - 2.0 * margin).max(0.0);
+    let right = tray.x + tray.width + TRAY_RIGHT_OVERHANG * scale;
+    let x = (right - width).clamp(area.x + margin, area.x + area.width - margin - width);
+    let from_top = tray.y + tray.height / 2.0 < area.y + area.height / 2.0;
+    let y = if from_top {
+        area.y.max(tray.y + tray.height) + TRAY_GAP_BELOW * scale
+    } else {
+        (area.y + area.height).min(tray.y) - TRAY_GAP_ABOVE * scale - height
+    }
+    .clamp(
+        area.y + margin.min(TRAY_GAP_BELOW * scale),
+        area.y + area.height - height,
+    );
+    Placement {
+        rect: Rect {
+            x,
+            y,
+            width,
+            height,
+        },
+        horizontal: HorizontalSide::Left,
+        vertical: if from_top {
+            VerticalSide::Down
+        } else {
+            VerticalSide::Up
+        },
+    }
 }
 
 /// Opens a surface beside `anchor`, toward the middle of the work area

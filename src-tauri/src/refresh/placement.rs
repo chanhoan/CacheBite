@@ -49,9 +49,23 @@ struct AnchorState {
     /// last measured it. The window's own height may be clamped to a short
     /// display; reusing that would keep the popover clipped on a taller one.
     panel_height: Option<f64>,
+    /// Which way the popover last opened from its anchor; the renderer grows
+    /// it out of that side.
+    opened: Option<OverlayPlacementDto>,
 }
 
 impl PanelAnchor {
+    /// Which way the popover last opened, for the open animation.
+    pub fn opened(&self) -> Option<OverlayPlacementDto> {
+        self.snapshot().opened
+    }
+
+    fn set_opened(&self, opened: OverlayPlacementDto) {
+        if let Ok(mut state) = self.state.lock() {
+            state.opened = Some(opened);
+        }
+    }
+
     /// Anchors the next placements to Bite.
     pub fn use_bite(&self) {
         if let Ok(mut state) = self.state.lock() {
@@ -139,9 +153,19 @@ pub(crate) fn position_panel(
         width: (PANEL_WIDTH_LOGICAL * scale).round(),
         height: requested_height(anchor_state.panel_height, current_height, scale),
     };
-    let placed = place_panel(anchor, avoid, requested, usable_area(&monitor), scale);
+    let placed = match anchor_state.tray {
+        // A tray item opens its popover like a menu-bar extra (tray artboards).
+        Some(tray) => crate::window::place_by_tray(tray, requested, usable_area(&monitor), scale),
+        None => place_panel(anchor, avoid, requested, usable_area(&monitor), scale),
+    };
     // Use logical client dimensions so crossing monitors scales the panel
     // once and Windows frame insets never feed back into the next size.
+    if let Some(anchor) = overlay.app_handle().try_state::<PanelAnchor>() {
+        anchor.set_opened(OverlayPlacementDto {
+            horizontal: placed.horizontal,
+            vertical: placed.vertical,
+        });
+    }
     let size = tauri::LogicalSize::new(PANEL_WIDTH_LOGICAL, placed.rect.height / scale);
     if size.to_physical::<u32>(panel_scale) != panel_size {
         panel

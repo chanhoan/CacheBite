@@ -646,8 +646,16 @@ describe('Minimal copy', () => {
     });
     expect(trayStatus(codexFirst, 'remaining', true)).toEqual({
       title: '42%',
+      extra: '',
       tooltip: 'Codex weekly · 42% left',
       busy: true,
+    });
+    // The tray extra rides beside the number; the tooltip stays as it was.
+    expect(trayStatus(codexFirst, 'remaining', false, '23%')).toEqual({
+      title: '42%',
+      extra: '23%',
+      tooltip: 'Codex weekly · 42% left',
+      busy: false,
     });
 
     const missingPrimary = buildRows(
@@ -664,11 +672,13 @@ describe('Minimal copy', () => {
     });
     expect(trayStatus(missingPrimary, 'remaining', false)).toEqual({
       title: '',
+      extra: '',
       tooltip: 'CacheBite',
       busy: false,
     });
     expect(trayStatus([], 'remaining', false)).toEqual({
       title: '',
+      extra: '',
       tooltip: 'CacheBite',
       busy: false,
     });

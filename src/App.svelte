@@ -32,16 +32,19 @@
   } from './lib/interaction/notificationPolicy';
   import { createInteractionStore } from './lib/stores/interaction';
   import { createProvidersStore } from './lib/stores/providers';
-  import { hostItems, volumeRows } from './lib/state/hostModel';
+  import TrayReveal from './lib/components/TrayReveal.svelte';
+  import { hostItems, trayExtraText, volumeRows } from './lib/state/hostModel';
   import { hideShowHotkeyLabel } from './lib/state/presentation';
   import { applyAppearance } from './lib/state/theme';
   import { updateViewModel } from './lib/state/updatePresentation';
   import {
+    ambientCopy,
     biteMood,
     buildRows,
     popoverCopy,
     providerHint,
     providerStatus,
+    trayStatus,
     type ProviderInput,
     type ResetMoment,
   } from './lib/state/usageModel';
@@ -155,6 +158,21 @@
   let unlistenSettings: (() => void) | undefined;
   let unlistenUpdate: (() => void) | undefined;
   let unlistenRefreshing: (() => void) | undefined;
+  let unlistenTrayOpened: (() => void) | undefined;
+  /** Bumped when the tray opens the popover: the overlay greets, the panel reveals. */
+  let trayOpenedKey = $state(0);
+  let unlistenPanelOpened: (() => void) | undefined;
+  let unlistenPanelClosing: (() => void) | undefined;
+  /** Bumped on every popover open; replays the open animation. */
+  let panelOpenKey = $state(0);
+  /** Which way the popover opened from its anchor (Bite, tray or island). */
+  let panelOpened = $state<OverlayPlacement | null>(null);
+  /** The popover is folding back into its anchor before the window hides. */
+  let panelClosing = $state(false);
+  /** The style Settings was opened with; `‹ Back` reopens elsewhere if it changed. */
+  let settingsOpenedWith = '';
+  const styleSignature = () =>
+    `${appSettings.desktopStyle}/${appSettings.minimalMode}`;
   let mounted = false;
   let startupAttempt = 0;
   let resetCount = 0;
@@ -282,8 +300,14 @@
       unlistenSettings,
       unlistenUpdate,
       unlistenRefreshing,
+      unlistenTrayOpened,
+      unlistenPanelOpened,
+      unlistenPanelClosing,
     ];
     unlistenRefreshing = undefined;
+    unlistenTrayOpened = undefined;
+    unlistenPanelOpened = undefined;
+    unlistenPanelClosing = undefined;
     unlisten = undefined;
     unlistenPosition = undefined;
     unlistenSettings = undefined;
@@ -322,6 +346,25 @@
       });
       if (stale(attempt)) return callCleanup(settingsUnlisten);
       unlistenSettings = settingsUnlisten;
+      const trayOpenedUnlisten = await gateway.listenTrayOpened(() => {
+        trayOpenedKey += 1;
+      });
+      if (stale(attempt)) return callCleanup(trayOpenedUnlisten);
+      unlistenTrayOpened = trayOpenedUnlisten;
+      if (windowLabel === 'panel') {
+        const openedUnlisten = await gateway.listenPanelOpened((opened) => {
+          panelOpened = opened;
+          panelClosing = false;
+          panelOpenKey += 1;
+        });
+        if (stale(attempt)) return callCleanup(openedUnlisten);
+        unlistenPanelOpened = openedUnlisten;
+        const closingUnlisten = await gateway.listenPanelClosing(() => {
+          panelClosing = true;
+        });
+        if (stale(attempt)) return callCleanup(closingUnlisten);
+        unlistenPanelClosing = closingUnlisten;
+      }
       if (windowLabel === 'panel') {
         // `update-state` is rendered by the panel only, and the update
         // commands are authorized for the panel alone.
@@ -523,6 +566,21 @@
     updateState ? updateViewModel(updateState, null, false) : null,
   );
   const os = $derived(platformCapabilities?.os ?? 'windows');
+  /** What the tray shows right now, previewed under Settings → Minimal. */
+  const trayPreview = $derived(
+    trayStatus(
+      rows,
+      appSettings.displayAs,
+      false,
+      trayExtraText(host, appSettings.trayExtra),
+    ),
+  );
+  /** Minimal → Tray only (ignored on Linux, which gets no tray clicks). */
+  const trayOnly = $derived(
+    appSettings.desktopStyle === 'minimal' &&
+      appSettings.minimalMode === 'tray_only' &&
+      os !== 'linux',
+  );
   const hints = $derived(
     Object.fromEntries(
       ORDER.map((provider) => [
@@ -597,6 +655,22 @@
   };
 </script>
 
+{#snippet popover(embedded: boolean)}
+  <Popover
+    {embedded}
+    copy={popoverCopy(rows, appSettings.displayAs, nowMs)}
+    {host}
+    volumes={volumeRows(hostMetrics?.volumes)}
+    bite={popoverBite}
+    onClose={() => void gateway.hidePanel()}
+    onRefresh={refreshAll}
+    onSettings={() => {
+      settingsOpenedWith = styleSignature();
+      showSettings = true;
+    }}
+  />
+{/snippet}
+
 {#snippet popoverBite()}
   <BiteSprite
     clip={biteMood(rows)}
@@ -644,36 +718,61 @@
       <p class="status" role="alert">CacheBite could not start</p>
       <button onclick={() => void start()}>Retry</button>
     {:else if windowLabel === 'panel'}
-      {#if showSettings}
-        <SettingsView
-          settings={appSettings}
-          {hints}
-          {installed}
-          {groups}
-          hotkeyLabel={hideShowHotkeyLabel(os)}
-          reorderKey={os === 'macos' ? 'Option' : 'Alt'}
-          autostartAvailable={platformCapabilities?.autostart.status !==
-            'unavailable'}
-          version={updateState?.currentVersion ?? ''}
-          updateLine={updateView?.settingsLine ?? 'Not checked yet'}
-          updateInstallable={updateView?.primaryAction === 'install' &&
-            updateView.primaryEnabled}
-          onChange={(patch) => void changeSettings(patch)}
-          onBack={() => (showSettings = false)}
-          onQuit={() => void gateway.quit()}
-          onInstallUpdate={() => void gateway.installUpdate().catch(() => {})}
-        />
-      {:else}
-        <Popover
-          copy={popoverCopy(rows, appSettings.displayAs, nowMs)}
-          {host}
-          volumes={volumeRows(hostMetrics?.volumes)}
-          bite={popoverBite}
-          onClose={() => void gateway.hidePanel()}
-          onRefresh={refreshAll}
-          onSettings={() => (showSettings = true)}
-        />
-      {/if}
+      <!-- Every style: the popover grows out of the side it opened from (Bite,
+           tray or island) and folds back into it on close (Main artboard). -->
+      {#key panelOpenKey}
+        <div
+          class="panel-motion"
+          class:opening={panelOpenKey > 0 && !reducedMotion && !trayOnly}
+          class:closing={panelClosing && !reducedMotion && !trayOnly}
+          style:--rise={panelOpened?.vertical === 'down' ? '-8px' : '8px'}
+          style:transform-origin={`${panelOpened?.vertical === 'down' ? 'top' : 'bottom'} ${panelOpened?.horizontal === 'right' ? 'left' : 'right'}`}
+        >
+          {#if showSettings}
+            <SettingsView
+              settings={appSettings}
+              {hints}
+              {installed}
+              {groups}
+              hotkeyLabel={hideShowHotkeyLabel(os)}
+              reorderKey={os === 'macos' ? 'Option' : 'Alt'}
+              autostartAvailable={platformCapabilities?.autostart.status !==
+                'unavailable'}
+              version={updateState?.currentVersion ?? ''}
+              updateLine={updateView?.settingsLine ?? 'Not checked yet'}
+              updateInstallable={updateView?.primaryAction === 'install' &&
+                updateView.primaryEnabled}
+              onChange={(patch) => void changeSettings(patch)}
+              onBack={() => {
+                // A style change moved the anchor (tray ↔ Bite): reopen there.
+                if (styleSignature() !== settingsOpenedWith)
+                  void gateway.reanchorPanel().catch(() => {});
+                showSettings = false;
+              }}
+              onQuit={() => void gateway.quit()}
+              onInstallUpdate={() =>
+                void gateway.installUpdate().catch(() => {})}
+              trayTitle={trayPreview.title}
+              trayExtra={trayPreview.extra}
+            />
+          {:else if trayOnly}
+            <TrayReveal
+              revealKey={panelOpenKey}
+              closing={panelClosing}
+              edge={os === 'macos' ? 'top' : 'bottom'}
+              glow={ambientCopy(rows, false, 'normal').glow}
+              manifest={petPackage?.manifest ?? null}
+              assetBaseUrl={petPackage?.assetBaseUrl ?? ''}
+              {reducedMotion}
+              onClose={() => void gateway.hidePanel()}
+            >
+              {@render popover(true)}
+            </TrayReveal>
+          {:else}
+            {@render popover(false)}
+          {/if}
+        </div>
+      {/key}
       {#if settingsSaveFailed}<p class="status" role="status">
           Settings could not be saved
         </p>{/if}
@@ -721,6 +820,8 @@
         fit={(size, bite, relayout) => gateway.fitOverlay(size, bite, relayout)}
         onPlacementChange={(next) => (overlayPlacement = next)}
         onTray={(status) => void gateway.updateTray(status).catch(() => {})}
+        trayExtra={appSettings.trayExtra}
+        greet={trayOpenedKey}
       />
       {#if positionSaveFailed}<p class="status" role="status">
           Window position could not be saved
@@ -730,6 +831,34 @@
 </main>
 
 <style>
+  /* Main artboard: the popover grows out of its anchor's side — 160 ms
+     fade, 260 ms ease-out from 8 px and 96 % — and folds back on close
+     (180 ms ease-in; the native hide waits 260 ms). `--rise` points away
+     from the anchor. */
+  .panel-motion.opening {
+    animation:
+      panel-rise 260ms cubic-bezier(0.22, 1, 0.36, 1) both,
+      panel-fade-in 160ms ease both;
+  }
+  .panel-motion.closing {
+    animation: panel-fold 180ms cubic-bezier(0.4, 0, 1, 1) both;
+  }
+  @keyframes panel-rise {
+    from {
+      transform: translateY(var(--rise)) scale(0.96);
+    }
+  }
+  @keyframes panel-fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes panel-fold {
+    to {
+      opacity: 0;
+      transform: translateY(var(--rise)) scale(0.96);
+    }
+  }
   main {
     display: inline-block;
     font-family: var(--cb-font);

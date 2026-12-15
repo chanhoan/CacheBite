@@ -92,7 +92,7 @@ describe('desktop content security policy', () => {
   it('does not grant renderer windows direct updater plugin permission', () => {
     // The renderer reaches updates only through `window::command_allowed`.
     // An `updater:*` permission would hand the webview a bypass around it.
-    for (const file of ['overlay.json', 'panel.json']) {
+    for (const file of ['overlay.json', 'panel.json', 'island.json']) {
       const capability = JSON.parse(
         readFileSync(resolve(`src-tauri/capabilities/${file}`), 'utf8'),
       ) as { permissions: string[] };

@@ -14,4 +14,15 @@ if (!target) {
   throw new Error('CacheBite application root was not found');
 }
 
-mount(App, { target });
+// The Windows taskbar island is its own tiny surface: it only draws the tray
+// status, so it skips the app shell (providers, settings, pet package).
+if (new URLSearchParams(window.location.search).get('window') === 'island') {
+  void Promise.all([
+    import('./lib/components/TaskbarIsland.svelte'),
+    import('./lib/api/gateway'),
+  ]).then(([{ default: TaskbarIsland }, { tauriGateway }]) =>
+    mount(TaskbarIsland, { target, props: { gateway: tauriGateway } }),
+  );
+} else {
+  mount(App, { target });
+}

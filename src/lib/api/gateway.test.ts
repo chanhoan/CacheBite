@@ -226,6 +226,7 @@ describe('typed Tauri gateway', () => {
     );
     await tauriGateway.updateTray({
       title: '19%',
+      extra: '23%',
       tooltip: 'Claude weekly · 19% left',
       busy: false,
     });
@@ -240,6 +241,7 @@ describe('typed Tauri gateway', () => {
     expect(placement).toEqual({ horizontal: 'left', vertical: 'down' });
     expect(invoked).toHaveBeenCalledWith('update_tray', {
       title: '19%',
+      extra: '23%',
       tooltip: 'Claude weekly · 19% left',
       busy: false,
     });

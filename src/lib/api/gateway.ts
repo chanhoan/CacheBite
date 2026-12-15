@@ -59,6 +59,8 @@ export interface LogicalRect {
 /** The Minimal style's tray mirror: menu-bar title, tooltip, refresh spin. */
 export interface TrayStatus {
   readonly title: string;
+  /** The small second number (Settings → Tray extra), or empty. */
+  readonly extra: string;
   readonly tooltip: string;
   readonly busy: boolean;
 }
@@ -194,6 +196,24 @@ export interface AppGateway {
   ): Promise<OverlayPlacement>;
   /** Mirrors the tightest limit into the tray. Overlay only. */
   updateTray(status: TrayStatus): Promise<void>;
+  /** The Windows taskbar island's first paint. Island only. */
+  getTrayStatus(): Promise<TrayStatus>;
+  /** Every later tray update, for the island. */
+  listenTrayStatus(next: (status: TrayStatus) => void): Promise<() => void>;
+  /** The island's click toggles the popover. Island only. */
+  clickIsland(): Promise<void>;
+  /** Whether the popover is open, so the island can stay pressed. */
+  listenPanelVisibility(next: (open: boolean) => void): Promise<() => void>;
+  /** The popover just opened, and which way from its anchor. Panel only. */
+  listenPanelOpened(
+    next: (opened: OverlayPlacement) => void,
+  ): Promise<() => void>;
+  /** The popover is about to hide: fold it closed. Panel only. */
+  listenPanelClosing(next: () => void): Promise<() => void>;
+  /** `‹ Back` after a style change: reopen at the new anchor. Panel only. */
+  reanchorPanel(): Promise<void>;
+  /** The tray (or island) just opened the popover. */
+  listenTrayOpened(next: () => void): Promise<() => void>;
   /**
    * Pops the native pet context menu at the cursor. Authorized for the
    * `overlay` window only (`window::command_allowed`); item actions are
@@ -379,6 +399,26 @@ export const tauriGateway: AppGateway = {
       relayout,
     }),
   updateTray: (status) => invokeNative('update_tray', { ...status }),
+  getTrayStatus: () => invokeNative('get_tray_status'),
+  async listenTrayStatus(next) {
+    return listen<TrayStatus>('tray-status', (event) => next(event.payload));
+  },
+  clickIsland: () => invokeNative('click_island'),
+  async listenPanelOpened(next) {
+    return listen<OverlayPlacement>('panel-opened', (event) =>
+      next(event.payload),
+    );
+  },
+  reanchorPanel: () => invokeNative('reanchor_panel'),
+  async listenPanelClosing(next) {
+    return listen('panel-closing', () => next());
+  },
+  async listenPanelVisibility(next) {
+    return listen<boolean>('panel-visibility', (event) => next(event.payload));
+  },
+  async listenTrayOpened(next) {
+    return listen('tray-opened', () => next());
+  },
   showPetMenu: () => invokeNative('show_pet_menu'),
   resizePanel: (height) => {
     if (!Number.isFinite(height) || height <= 0) {

@@ -67,6 +67,18 @@ const noSnapshot = (
   reset_pending: false,
 });
 
+/** The last `tray-opened` subscriber, so a test can fire the native event. */
+let trayOpened: (() => void) | undefined;
+/** The last `panel-closing` subscriber. */
+let panelClosing: (() => void) | undefined;
+/** The last `panel-opened` subscriber. */
+let panelOpened:
+  | ((opened: {
+      horizontal: 'left' | 'right';
+      vertical: 'up' | 'down';
+    }) => void)
+  | undefined;
+
 const baseSettings: AppSettings = {
   schemaVersion: 9,
   selectedProviders: ['claude'],
@@ -108,6 +120,10 @@ const pointerEvent = (
 };
 
 const fixture = (settings: Partial<AppSettings> = {}) => {
+  // A fresh render subscribes again; never fire an earlier test's listener.
+  trayOpened = undefined;
+  panelOpened = undefined;
+  panelClosing = undefined;
   let listener: (state: ProviderBackendStateWire) => void = () => undefined;
   let settingsListener: (settings: AppSettings) => void = () => undefined;
   let updateListener: (state: UpdateStateWire) => void = () => undefined;
@@ -189,6 +205,28 @@ const fixture = (settings: Partial<AppSettings> = {}) => {
       vertical: 'up' as const,
     })),
     updateTray: vi.fn(async () => undefined),
+    getTrayStatus: vi.fn(async () => ({
+      title: '',
+      extra: '',
+      tooltip: 'CacheBite',
+      busy: false,
+    })),
+    listenTrayStatus: vi.fn(async () => () => undefined),
+    clickIsland: vi.fn(async () => undefined),
+    listenPanelVisibility: vi.fn(async () => () => undefined),
+    listenPanelOpened: vi.fn(async (next) => {
+      panelOpened = next;
+      return () => undefined;
+    }),
+    reanchorPanel: vi.fn(async () => undefined),
+    listenPanelClosing: vi.fn(async (next: () => void) => {
+      panelClosing = next;
+      return () => undefined;
+    }),
+    listenTrayOpened: vi.fn(async (next: () => void) => {
+      trayOpened = next;
+      return () => undefined;
+    }),
     showPetMenu: vi.fn(async () => undefined),
     resizePanel: vi.fn(async () => undefined),
     hidePanel: vi.fn(async () => undefined),
@@ -237,9 +275,10 @@ const openSettings = async () => {
 /** Settings is split into Style / Providers / General pages. */
 const showSettingsTab = (name: 'Style' | 'Providers' | 'General') =>
   fireEvent.click(
-    within(
-      screen.getByRole('radiogroup', { name: 'Settings section' }),
-    ).getByRole('radio', { name }),
+    within(screen.getByRole('tablist', { name: 'Settings section' })).getByRole(
+      'tab',
+      { name },
+    ),
   );
 
 describe('overlay window', () => {
@@ -591,6 +630,7 @@ describe('overlay window', () => {
     await waitFor(() =>
       expect(minimal.gateway.updateTray).toHaveBeenCalledWith({
         title: '42%',
+        extra: '',
         tooltip: 'Codex weekly · 42% left',
         busy: false,
       }),
@@ -613,6 +653,26 @@ describe('overlay window', () => {
     );
   });
 
+  it('greets a tray open with the happy clip', async () => {
+    // Calm data: warn and critical clips outrank a greeting, as after a reset.
+    const minimal = fixture({
+      desktopStyle: 'minimal',
+      selectedProviders: ['codex', 'claude'],
+    });
+    renderApp(minimal.gateway);
+    await screen.findByRole('group', { name: 'Bite, idle' });
+    await waitFor(() => expect(trayOpened).toBeTypeOf('function'));
+
+    trayOpened?.();
+
+    await waitFor(() =>
+      expect(document.querySelector('.stage')?.getAttribute('data-clip')).toBe(
+        'happy',
+      ),
+    );
+    expect(document.querySelector('.hop-wrap.hop')).toBeTruthy();
+  });
+
   it('mirrors the main limit to the tray only in the Minimal style', async () => {
     const minimal = fixture({ desktopStyle: 'minimal' });
     renderApp(minimal.gateway);
@@ -622,6 +682,20 @@ describe('overlay window', () => {
     await waitFor(() =>
       expect(minimal.gateway.updateTray).toHaveBeenCalledWith({
         title: '19%',
+        extra: '',
+        tooltip: 'Claude weekly · 19% left',
+        busy: false,
+      }),
+    );
+    cleanup();
+
+    // Tray extra puts the chosen host reading beside the number.
+    const withCpu = fixture({ desktopStyle: 'minimal', trayExtra: 'cpu' });
+    renderApp(withCpu.gateway);
+    await waitFor(() =>
+      expect(withCpu.gateway.updateTray).toHaveBeenLastCalledWith({
+        title: '19%',
+        extra: '24%',
         tooltip: 'Claude weekly · 19% left',
         busy: false,
       }),
@@ -1124,6 +1198,114 @@ describe('settings', () => {
     expect(await screen.findByLabelText('Claude usage')).toBeTruthy();
   });
 
+  it('brings Bite with the popover in Tray only, reveals it on each open and folds it on close', async () => {
+    asPanel();
+    const { gateway } = fixture({
+      desktopStyle: 'minimal',
+      minimalMode: 'tray_only',
+    });
+    renderApp(gateway);
+    await screen.findByRole('button', { name: 'Settings' });
+    await waitFor(() =>
+      expect(document.querySelector('.reveal .ambient')).toBeTruthy(),
+    );
+    expect(document.querySelector('.reveal.animated')).toBeNull();
+    // One surface: Minimal's Bite stands above, so the header has none.
+    expect(document.querySelector('.reveal .popover.embedded')).toBeTruthy();
+    expect(
+      document.querySelector('.reveal .popover .header [role="img"]'),
+    ).toBeNull();
+    // …and one ✕, at the top of that surface, which hides the panel.
+    const closes = screen.getAllByRole('button', { name: 'Close' });
+    expect(closes).toHaveLength(1);
+    expect(closes[0]?.closest('.ambient')).toBeTruthy();
+    await fireEvent.click(closes[0]!);
+    expect(gateway.hidePanel).toHaveBeenCalled();
+    await waitFor(() => expect(panelOpened).toBeTypeOf('function'));
+
+    panelOpened?.({ horizontal: 'left', vertical: 'up' });
+
+    await waitFor(() =>
+      expect(document.querySelector('.reveal.animated')).toBeTruthy(),
+    );
+    // Closing folds it back into the island before the window hides.
+    panelClosing?.();
+    await waitFor(() =>
+      expect(document.querySelector('.reveal.closing')).toBeTruthy(),
+    );
+  });
+
+  it('grows the popover out of the side it opened from and folds it back on close', async () => {
+    asPanel();
+    const { gateway } = fixture();
+    renderApp(gateway);
+    await screen.findByRole('button', { name: 'Settings' });
+    await waitFor(() => expect(panelOpened).toBeTypeOf('function'));
+
+    // Opened to Bite's upper left: grows from its bottom-right corner.
+    panelOpened?.({ horizontal: 'left', vertical: 'up' });
+    await waitFor(() =>
+      expect(document.querySelector('.panel-motion.opening')).toBeTruthy(),
+    );
+    const motion = document.querySelector<HTMLElement>('.panel-motion')!;
+    expect(motion.style.transformOrigin).toBe('bottom right');
+    expect(motion.style.getPropertyValue('--rise')).toBe('8px');
+
+    panelClosing?.();
+    await waitFor(() =>
+      expect(document.querySelector('.panel-motion.closing')).toBeTruthy(),
+    );
+  });
+
+  it('announces the Settings pages as tabs and moves between them with the arrow keys', async () => {
+    asPanel();
+    const { gateway } = fixture();
+    renderApp(gateway);
+    await openSettings();
+    const style = screen.getByRole('tab', { name: 'Style' });
+    expect(style.getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tabpanel')).toBeTruthy();
+
+    await fireEvent.keyDown(style, { key: 'ArrowRight' });
+    expect(
+      screen
+        .getByRole('tab', { name: 'Providers' })
+        .getAttribute('aria-selected'),
+    ).toBe('true');
+    expect(screen.getByRole('switch', { name: 'Show Claude' })).toBeTruthy();
+    await fireEvent.keyDown(screen.getByRole('tab', { name: 'Providers' }), {
+      key: 'ArrowLeft',
+    });
+    expect(screen.getByText('Desktop style')).toBeTruthy();
+  });
+
+  it('reopens at the new anchor on Back only when Settings changed the style', async () => {
+    asPanel();
+    const { gateway } = fixture();
+    renderApp(gateway);
+    await openSettings();
+    await fireEvent.click(screen.getByRole('button', { name: '‹ Back' }));
+    expect(gateway.reanchorPanel).not.toHaveBeenCalled();
+
+    await openSettings();
+    await fireEvent.click(screen.getByRole('button', { name: /Minimal/ }));
+    await waitFor(() =>
+      expect(gateway.updateSettings).toHaveBeenLastCalledWith(
+        expect.objectContaining({ desktopStyle: 'minimal' }),
+      ),
+    );
+    await fireEvent.click(screen.getByRole('button', { name: '‹ Back' }));
+    expect(gateway.reanchorPanel).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the plain popover outside Tray only', async () => {
+    asPanel();
+    const { gateway } = fixture({ desktopStyle: 'minimal' });
+    renderApp(gateway);
+    await screen.findByRole('button', { name: 'Settings' });
+    expect(document.querySelector('.reveal')).toBeNull();
+  });
+
   it('saves the desktop style, reading and appearance', async () => {
     asPanel();
     const { gateway } = fixture();
@@ -1172,12 +1354,18 @@ describe('settings', () => {
         }),
       ),
     );
-    expect(await screen.findByText(/Bite lives in the tray/)).toBeTruthy();
+    expect(await screen.findByText(/Click the tray to open Bite/)).toBeTruthy();
     await fireEvent.click(screen.getByRole('radio', { name: 'RAM' }));
     await waitFor(() =>
       expect(gateway.updateSettings).toHaveBeenLastCalledWith(
         expect.objectContaining({ trayExtra: 'ram' }),
       ),
+    );
+    // The preview shows what the tray will: the number, RAM smaller beside it.
+    await waitFor(() =>
+      expect(
+        document.querySelector('.tray-chip .tray-extra')?.textContent,
+      ).toBe('77%'),
     );
   });
 
@@ -1626,7 +1814,15 @@ describe('settings', () => {
     ).toBe('true');
     expect(screen.getByText('Cmd Shift H')).toBeTruthy();
     await showSettingsTab('Providers');
-    expect(screen.getByText(/Option \+ ↑ ↓/)).toBeTruthy();
+    // The shortcut stays visible beside the caption; the handle repeats it.
+    expect(document.querySelector('.shortcut')?.textContent).toMatch(
+      /Drag, or\s*Click then\s*Option\s*\+\s*↑\s*↓\s*to reorder/,
+    );
+    expect(
+      screen
+        .getByRole('button', { name: /Reorder Claude/ })
+        .getAttribute('title'),
+    ).toBe('Drag or Option + ↑ ↓ to reorder');
   });
 
   it('installs an available update from the Version row and quits from the footer', async () => {
