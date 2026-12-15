@@ -7,7 +7,9 @@ import type {
   Provider,
   DisplayAs,
   FailureClass,
+  MinimalMode,
   ProviderSelection,
+  TrayExtra,
   UnavailableReason,
 } from '../contracts/domain';
 import type { ProviderUiSnapshotWire } from './providerSnapshot';
@@ -39,6 +41,8 @@ export interface AppSettings {
   readonly desktopStyle: DesktopStyle;
   readonly appearance: Appearance;
   readonly biteWander: boolean;
+  readonly minimalMode: MinimalMode;
+  readonly trayExtra: TrayExtra;
   readonly logicalPosition: { readonly x: number; readonly y: number };
 }
 /** Which way the overlay grew from Bite's corner (`fit_overlay`). */
@@ -234,6 +238,8 @@ type SettingsWire = {
   desktop_style: DesktopStyle;
   appearance: Appearance;
   bite_wander: boolean;
+  minimal_mode: MinimalMode;
+  tray_extra: TrayExtra;
   logical_position: { x: number; y: number };
 };
 type PetPackageWire = { manifest: unknown; asset_base_url: string };
@@ -250,6 +256,8 @@ const fromSettings = (wire: SettingsWire): AppSettings => ({
   desktopStyle: wire.desktop_style,
   appearance: wire.appearance,
   biteWander: wire.bite_wander,
+  minimalMode: wire.minimal_mode,
+  trayExtra: wire.tray_extra,
   logicalPosition: wire.logical_position,
 });
 const toSettings = (settings: AppSettings): SettingsWire => ({
@@ -265,6 +273,8 @@ const toSettings = (settings: AppSettings): SettingsWire => ({
   desktop_style: settings.desktopStyle,
   appearance: settings.appearance,
   bite_wander: settings.biteWander,
+  minimal_mode: settings.minimalMode,
+  tray_extra: settings.trayExtra,
   logical_position: settings.logicalPosition,
 });
 

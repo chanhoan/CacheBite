@@ -7,8 +7,10 @@ import type {
 import type {
   DesktopStyle,
   DisplayAs,
+  MinimalMode,
   Provider,
   ProviderSelection,
+  TrayExtra,
 } from '../contracts/domain';
 
 /**
@@ -188,7 +190,7 @@ export const fixtureProviderState = (
 };
 
 const fixtureSettings = (): AppSettings => ({
-  schemaVersion: 8,
+  schemaVersion: 9,
   selectedProviders: selectedOrder(),
   selectedPetId: 'bite',
   bubblesEnabled: true,
@@ -204,6 +206,12 @@ const fixtureSettings = (): AppSettings => ({
   ),
   appearance: 'light',
   biteWander: true,
+  minimalMode: pick<MinimalMode>(
+    'minimal',
+    ['desktop', 'tray_only'],
+    'desktop',
+  ),
+  trayExtra: pick<TrayExtra>('extra', ['none', 'cpu', 'ram', 'disk'], 'none'),
   logicalPosition: { x: 0, y: 0 },
 });
 

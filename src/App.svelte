@@ -70,7 +70,7 @@
   let startupState = $state<'loading' | 'error' | 'ready'>('loading');
   let collectorMode = $state<CollectorModeDiagnostic | null>(null);
   let appSettings = $state<AppSettings>({
-    schemaVersion: 8,
+    schemaVersion: 9,
     // Must match the Rust defaults (`store/settings.rs`).
     selectedProviders: ['claude'],
     selectedPetId: 'bite',
@@ -83,6 +83,8 @@
     desktopStyle: 'compact',
     appearance: 'auto',
     biteWander: true,
+    minimalMode: 'desktop',
+    trayExtra: 'none',
     logicalPosition: { x: 0, y: 0 },
   });
   // The first selection is the main limit for notifications and bubbles.

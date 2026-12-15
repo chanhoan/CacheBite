@@ -71,6 +71,12 @@ export type DisplayAs = 'used' | 'remaining';
 /** How much of CacheBite lives on the desktop (Settings → Desktop style). */
 export type DesktopStyle = 'minimal' | 'compact' | 'full';
 
+/** Where Bite lives in the Minimal style (Settings → Minimal → Bite). */
+export type MinimalMode = 'desktop' | 'tray_only';
+
+/** The small second number beside the tray's main one (Settings → Tray extra). */
+export type TrayExtra = 'none' | 'cpu' | 'ram' | 'disk';
+
 /** Light, dark, or follow the system (Settings → Appearance). */
 export type Appearance = 'auto' | 'light' | 'dark';
 

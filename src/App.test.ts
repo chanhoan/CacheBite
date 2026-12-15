@@ -4,6 +4,7 @@
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from './App.svelte';
@@ -67,7 +68,7 @@ const noSnapshot = (
 });
 
 const baseSettings: AppSettings = {
-  schemaVersion: 8,
+  schemaVersion: 9,
   selectedProviders: ['claude'],
   selectedPetId: 'bite',
   bubblesEnabled: true,
@@ -79,6 +80,8 @@ const baseSettings: AppSettings = {
   desktopStyle: 'compact',
   appearance: 'auto',
   biteWander: true,
+  minimalMode: 'desktop',
+  trayExtra: 'none',
   logicalPosition: { x: 0, y: 0 },
 };
 
@@ -231,6 +234,13 @@ const openSettings = async () => {
   await screen.findByRole('button', { name: 'Settings' });
   await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
 };
+/** Settings is split into Style / Providers / General pages. */
+const showSettingsTab = (name: 'Style' | 'Providers' | 'General') =>
+  fireEvent.click(
+    within(
+      screen.getByRole('radiogroup', { name: 'Settings section' }),
+    ).getByRole('radio', { name }),
+  );
 
 describe('overlay window', () => {
   afterEach(() => {
@@ -1106,6 +1116,7 @@ describe('settings', () => {
     renderApp(gateway);
     await openSettings();
     expect(screen.getByText('Desktop style')).toBeTruthy();
+    await showSettingsTab('General');
     expect(screen.getByText('Ctrl Shift H')).toBeTruthy();
     expect(screen.getByText('Version 2.0.0')).toBeTruthy();
     expect(screen.getByText('Up to date')).toBeTruthy();
@@ -1137,11 +1148,45 @@ describe('settings', () => {
     );
   });
 
+  it('shows the Minimal options only in Minimal and saves Bite and the tray extra', async () => {
+    asPanel();
+    const { gateway } = fixture();
+    renderApp(gateway);
+    await openSettings();
+    expect(screen.queryByRole('radiogroup', { name: 'Tray extra' })).toBeNull();
+
+    await fireEvent.click(screen.getByRole('button', { name: /Minimal/ }));
+    expect(
+      await screen.findByRole('radiogroup', { name: 'Tray extra' }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText('Bite stays on the desktop; the tray shows the number.'),
+    ).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('radio', { name: 'Tray only' }));
+    await waitFor(() =>
+      expect(gateway.updateSettings).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          desktopStyle: 'minimal',
+          minimalMode: 'tray_only',
+        }),
+      ),
+    );
+    expect(await screen.findByText(/Bite lives in the tray/)).toBeTruthy();
+    await fireEvent.click(screen.getByRole('radio', { name: 'RAM' }));
+    await waitFor(() =>
+      expect(gateway.updateSettings).toHaveBeenLastCalledWith(
+        expect.objectContaining({ trayExtra: 'ram' }),
+      ),
+    );
+  });
+
   it('adds, removes and reorders providers but never turns off the last', async () => {
     asPanel();
     const { gateway } = fixture({ selectedProviders: ['claude'] });
     renderApp(gateway);
     await openSettings();
+    await showSettingsTab('Providers');
     const claude = screen.getByRole('switch', { name: 'Show Claude' });
     expect(claude.getAttribute('aria-disabled')).toBe('true');
     await fireEvent.click(claude);
@@ -1184,6 +1229,7 @@ describe('settings', () => {
     });
     renderApp(gateway);
     await openSettings();
+    await showSettingsTab('Providers');
 
     const mockBands = (order: readonly string[]) => {
       order.forEach((provider, index) => {
@@ -1281,6 +1327,7 @@ describe('settings', () => {
     });
     renderApp(gateway);
     await openSettings();
+    await showSettingsTab('Providers');
 
     // Focus Codex's Switch and move it up and back down: Switch keeps focus.
     const codexSwitch = screen.getByRole('switch', { name: 'Show Codex' });
@@ -1368,6 +1415,7 @@ describe('settings', () => {
     });
     renderApp(gateway);
     await openSettings();
+    await showSettingsTab('Providers');
     expect(screen.getByText('Signed in with Google')).toBeTruthy();
 
     await fireEvent.click(screen.getByRole('button', { name: /Model group/ }));
@@ -1399,10 +1447,12 @@ describe('settings', () => {
       .mockImplementationOnce(async (next) => next);
     renderApp(gateway);
     await openSettings();
+    await showSettingsTab('General');
 
     await fireEvent.click(
       screen.getByRole('switch', { name: 'Speech bubbles' }),
     );
+    await showSettingsTab('Providers');
     await fireEvent.click(
       screen.getByRole('switch', { name: 'Include other providers' }),
     );
@@ -1428,6 +1478,7 @@ describe('settings', () => {
       .mockImplementationOnce(async (next) => next);
     renderApp(gateway);
     await openSettings();
+    await showSettingsTab('General');
     const wander = screen.getByRole('switch', { name: 'Let Bite wander' });
 
     await fireEvent.click(wander);
@@ -1437,6 +1488,7 @@ describe('settings', () => {
       expect(wander.getAttribute('aria-checked')).toBe('true'),
     );
 
+    await showSettingsTab('Providers');
     await fireEvent.click(
       screen.getByRole('switch', { name: 'Include other providers' }),
     );
@@ -1450,6 +1502,7 @@ describe('settings', () => {
     const granted = fixture({ notificationsEnabled: true });
     renderApp(granted.gateway);
     await openSettings();
+    await showSettingsTab('Providers');
     expect(
       screen
         .getByRole('switch', { name: 'Notifications' })
@@ -1475,6 +1528,7 @@ describe('settings', () => {
     const live = fixture();
     renderApp(live.gateway, denied);
     await openSettings();
+    await showSettingsTab('Providers');
     await fireEvent.click(
       screen.getByRole('switch', { name: 'Notifications' }),
     );
@@ -1564,12 +1618,14 @@ describe('settings', () => {
     renderApp(gateway);
     expect(await screen.findByText('Autostart is unavailable')).toBeTruthy();
     await openSettings();
+    await showSettingsTab('General');
     expect(
       screen
         .getByRole('switch', { name: 'Open at login' })
         .getAttribute('aria-disabled'),
     ).toBe('true');
     expect(screen.getByText('Cmd Shift H')).toBeTruthy();
+    await showSettingsTab('Providers');
     expect(screen.getByText(/Option \+ ↑ ↓/)).toBeTruthy();
   });
 
@@ -1578,6 +1634,7 @@ describe('settings', () => {
     const { gateway, emitUpdate } = fixture();
     renderApp(gateway);
     await openSettings();
+    await showSettingsTab('General');
     await waitFor(() => expect(gateway.listenUpdateState).toHaveBeenCalled());
 
     emitUpdate({

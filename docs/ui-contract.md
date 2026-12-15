@@ -14,7 +14,7 @@
 | provider 선택 | Claude·Codex·Antigravity 중 **1~3개를 순서대로** 선택한다(빈 선택 불가). Settings에서 드래그 또는 `Alt/Option + ↑ ↓`로 정한 **첫 번째(최상단) provider**가 메인 한도다. Compact 캡슐·Minimal(빛·배지·트레이)·Bite 무드·알림(§7)이 이 첫 provider를 따르며, 데이터가 없으면 하위 provider로 대체하지 않고 첫 provider 상태를 그대로 표시한다. |
 | 상태 구조 | **이중 축.** 5시간 창과 주간 창이 각각 독립 심각도를 가진다. 한 provider 안에서는 더 빠듯한 창(동률이면 주간)을 쓴다. 여러 provider를 함께 보여 주는 Compact 확장 카드 헤더·팝오버 헤더·D1 자동 펼침은 선택한 provider 전체의 **가장 빠듯한 한도(tightest)** 를 쓴다. |
 | 색과 숫자 | 색은 항상 **쓴 비율**, 숫자는 `display_as`(남은/쓴 비율). 표시 선호는 수집·갱신·알림에 닿지 않는다. |
-| Desktop style | Compact·Full·Minimal 세 가지(§4). 팝오버는 세 스타일이 함께 쓴다(§5). |
+| Desktop style | Compact·Full·Minimal 세 가지(§4). 팝오버는 세 스타일이 함께 쓴다(§5). Minimal은 `Bite`(On desktop / Tray only)와 `Tray extra`(None / CPU / RAM / Disk) 두 하위 옵션을 가진다. |
 | D1 자동 펼침 | 한도가 80%·90%를 처음 넘으면 Compact 카드가 6초 펼쳐진다. |
 | D2 트레이 | Minimal에서만 트레이/메뉴 막대에 숫자를 비춘다. macOS는 title, Windows는 tooltip. |
 | D3 포인터 | 단일 클릭 = 열기(Compact 카드 고정 / 팝오버 열기), 더블클릭 = 팝오버 토글, 우클릭 = 네이티브 메뉴. |
@@ -205,6 +205,16 @@ States 아트보드 "How a clip is picked" 순서를 따른다(`motion/biteMotio
 
 - 숫자가 없는 타일은 안내 문구를 보인다: `Sign in to the {CLI} CLI` + 로그인 명령, 쿼터 없음 안내, 오류 안내(§1.2, `systemGuidance.ts`).
 - 팝오버는 `✕`, 더블클릭, 트레이 클릭, 단축키로만 닫힌다. 포커스 이탈로 닫히지 않는다.
+
+### 5.0 Settings 구성
+
+Settings는 1080p에서도 한 화면에 들어오도록 상단 세그먼트로 세 페이지를 나눈다. 행·그룹 디자인은 그대로다.
+
+| 탭 | 그룹 |
+| --- | --- |
+| Style | Desktop style, Minimal(Minimal일 때만: `Bite` On desktop / Tray only, `Tray extra` None / CPU / RAM / Disk), Display |
+| Providers | Providers(순서·Model group), Alerts |
+| General | Bite, General(Open at login, Show / hide, Version), `Quit CacheBite` |
 
 ### 5.1 업데이트 표시
 

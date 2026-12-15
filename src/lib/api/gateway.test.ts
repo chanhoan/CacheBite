@@ -29,7 +29,7 @@ vi.mock('@tauri-apps/api/window', () => ({
 }));
 
 const settingsWire = {
-  schema_version: 8,
+  schema_version: 9,
   selected_providers: ['claude', 'antigravity'],
   selected_pet_id: 'pet',
   bubble_enabled: true,
@@ -41,6 +41,8 @@ const settingsWire = {
   desktop_style: 'full',
   appearance: 'dark',
   bite_wander: false,
+  minimal_mode: 'tray_only',
+  tray_extra: 'ram',
   logical_position: { x: 1, y: 2 },
 } as const;
 
@@ -133,6 +135,8 @@ describe('typed Tauri gateway', () => {
       desktopStyle: 'full',
       appearance: 'dark',
       biteWander: false,
+      minimalMode: 'tray_only',
+      trayExtra: 'ram',
     });
     await tauriGateway.updateSettings({
       ...loaded,
@@ -148,6 +152,8 @@ describe('typed Tauri gateway', () => {
         desktop_style: 'full',
         appearance: 'dark',
         bite_wander: false,
+        minimal_mode: 'tray_only',
+        tray_extra: 'ram',
       },
     });
     // The shortcut is a fixed native constant, so it must not ride along on

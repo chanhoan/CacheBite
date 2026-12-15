@@ -156,7 +156,7 @@ Antigravity reports usage per model group; the selected group's 5-hour and weekl
 
 ### v2 selection and presentation
 
-Settings (schema v8) hold `selected_providers` (one to three, ordered, never empty), `antigravity_group`, `display_as` (`remaining`/`used`), `desktop_style` (`compact`/`full`/`minimal`), `appearance` and `bite_wander`. The renderer's `state/usageModel.ts` turns provider states into one row per selected provider and derives everything else from those rows:
+Settings (schema v9) hold `selected_providers` (one to three, ordered, never empty), `antigravity_group`, `display_as` (`remaining`/`used`), `desktop_style` (`compact`/`full`/`minimal`), `appearance`, `bite_wander`, and the Minimal-only `minimal_mode` (`desktop`/`tray_only`) and `tray_extra` (`none`/`cpu`/`ram`/`disk`). The renderer's `state/usageModel.ts` turns provider states into one row per selected provider and derives everything else from those rows:
 
 - **Main limit (`primaryLimit`)** — the top-most visible selected provider's most-used window (weekly wins a tie). It drives the Compact capsule, the Minimal glow and badge, the tray mirror, and Bite's mood (≥ 70 % used warns, ≥ 90 % is critical, no numbers sleeps). When the top-most provider has no numbers, those pinned surfaces show its state rather than falling back to a lower-ranked provider.
 - **Tightest limit (`tightest`)** — the most-used window across every row with numbers; ties keep the earlier row. It drives the multi-provider Compact expanded card header, the Popover header, and Compact's 80 % / 90 % auto-open alert (D1).

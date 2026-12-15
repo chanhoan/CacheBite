@@ -580,9 +580,11 @@ describe(`CacheBite native ${expectedMode} composition smoke`, () => {
       );
     };
 
+    // The Version row lives on the General tab.
     const openSettings = async () => {
       await $('button=Settings').click();
       await expect($('.settings')).toExist();
+      await $('button=General').click();
     };
 
     it('reports the running version through the panel', async () => {
