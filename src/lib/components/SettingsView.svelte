@@ -503,9 +503,9 @@
                   alt=""
                   width="14"
                   height="14"
-                />{trayTitle || '—'}{#if trayExtra}<span class="tray-extra"
-                    >{trayExtra}</span
-                  >{/if}
+                />{trayTitle || '—'}{#if trayExtra}<span class="tray-extra">
+                    {trayExtra}
+                  </span>{/if}
               </span>
             </div>
             <p class="foot">
@@ -704,9 +704,9 @@
             </div>
           </div>
         </section>
-        <button type="button" class="quit" onclick={onQuit}
-          >Quit CacheBite</button
-        >
+        <button type="button" class="quit" onclick={onQuit}>
+          Quit CacheBite
+        </button>
       {/if}
     </div>
   {/if}
@@ -764,7 +764,6 @@
   }
   .reorder-foot p {
     margin: 0;
-    white-space: nowrap;
   }
   kbd {
     display: inline-block;
@@ -1006,6 +1005,7 @@
     flex-direction: column;
     align-items: center;
     gap: 6px;
+    min-width: 0;
     padding: 8px 6px;
     border: 2px solid transparent;
     border-radius: 14px;
@@ -1016,6 +1016,7 @@
   .preview {
     position: relative;
     width: 84px;
+    max-width: 100%;
     height: 56px;
     overflow: hidden;
     border-radius: 8px;

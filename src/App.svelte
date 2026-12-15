@@ -726,7 +726,7 @@
           class:opening={panelOpenKey > 0 && !reducedMotion && !trayOnly}
           class:closing={panelClosing && !reducedMotion && !trayOnly}
           style:--rise={panelOpened?.vertical === 'down' ? '-8px' : '8px'}
-          style:transform-origin={`${panelOpened?.vertical === 'down' ? 'top' : 'bottom'} ${panelOpened?.horizontal === 'right' ? 'left' : 'right'}`}
+          style:transform-origin={`${panelOpened?.horizontal === 'right' ? 'left' : 'right'} ${panelOpened?.vertical === 'down' ? 'top' : 'bottom'}`}
         >
           {#if showSettings}
             <SettingsView

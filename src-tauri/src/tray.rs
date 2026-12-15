@@ -176,6 +176,7 @@ pub fn icon_rect(app: &AppHandle) -> Option<crate::window::Rect> {
 }
 
 /// Shows or hides the icon alone, for the island's monitor handing it back.
+#[cfg(windows)]
 pub fn set_icon_visible(app: &AppHandle, visible: bool) {
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let _ = tray.set_visible(visible);

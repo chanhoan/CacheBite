@@ -1248,7 +1248,7 @@ describe('settings', () => {
       expect(document.querySelector('.panel-motion.opening')).toBeTruthy(),
     );
     const motion = document.querySelector<HTMLElement>('.panel-motion')!;
-    expect(motion.style.transformOrigin).toBe('bottom right');
+    expect(motion.style.transformOrigin).toBe('right bottom');
     expect(motion.style.getPropertyValue('--rise')).toBe('8px');
 
     panelClosing?.();

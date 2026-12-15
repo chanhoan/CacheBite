@@ -24,7 +24,9 @@ pub const LABEL: &str = "island";
 /// Logical window width without and with the Tray extra number. The window is
 /// transparent; the visible item sizes to its text and hugs the right edge,
 /// so `100%` fits as well as `4%`.
+#[cfg(any(windows, test))]
 const WIDTH: f64 = 84.0;
+#[cfg(any(windows, test))]
 const WIDTH_WITH_EXTRA: f64 = 124.0;
 #[cfg(windows)]
 const HEIGHT: f64 = 32.0;
@@ -163,6 +165,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
 }
 
 /// Logical width for the current tray status.
+#[cfg(any(windows, test))]
 pub fn width_for(extra: &str) -> f64 {
     if extra.is_empty() {
         WIDTH

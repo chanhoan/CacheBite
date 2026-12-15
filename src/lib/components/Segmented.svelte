@@ -61,6 +61,7 @@
 <style>
   .seg {
     display: flex;
+    max-width: 100%;
     margin-left: auto;
     padding: 2px;
     border-radius: 9px;

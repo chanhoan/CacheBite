@@ -377,6 +377,7 @@ describe(`CacheBite native ${expectedMode} composition smoke`, () => {
     });
     await expectForbidden('update_tray', {
       title: '19%',
+      extra: '',
       tooltip: 'CacheBite',
       busy: false,
     });
@@ -415,6 +416,7 @@ describe(`CacheBite native ${expectedMode} composition smoke`, () => {
     expect(
       await invokeFromCurrentWindow('update_tray', {
         title: '123456789',
+        extra: '',
         tooltip: '',
         busy: false,
       }),

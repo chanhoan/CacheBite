@@ -53,9 +53,9 @@
   >
     <div class="ambient">
       <button type="button" class="close" aria-label="Close" onclick={onClose}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"
-          ><path d="M6 6l12 12M18 6L6 18"></path></svg
-        >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M6 6l12 12M18 6L6 18"></path>
+        </svg>
       </button>
       <div class="glow" aria-hidden="true" style:background={GLOW[glow]}></div>
       <div class="bite" aria-hidden="true">
