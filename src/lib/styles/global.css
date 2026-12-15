@@ -8,8 +8,12 @@ body,
   margin: 0;
 }
 
+html,
 body {
   background: transparent;
+}
+
+body {
   color: var(--cb-label);
   /* Artifact: Korean never breaks inside a word; headings balance, body
      text avoids orphans. Numbers, buttons and one-line labels opt into
@@ -48,8 +52,6 @@ code {
 /* The popover material (Popover `.pop-l/.pop-d`). */
 .pop {
   background: var(--cb-pop-bg);
-  backdrop-filter: var(--cb-pop-filter);
-  -webkit-backdrop-filter: var(--cb-pop-filter);
   border: 0.5px solid var(--cb-pop-border);
   box-shadow: var(--cb-pop-shadow);
 }

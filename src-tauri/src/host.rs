@@ -81,7 +81,8 @@ struct SystemReadings {
 
 #[derive(Default)]
 struct SystemSampler {
-    system: System,
+    // Lazily built: sysinfo 0.40 returns `Err` on unsupported platforms.
+    system: Option<System>,
     last_cpu_refresh: Option<StdInstant>,
     cpu: Option<HostReading>,
 }
@@ -94,26 +95,31 @@ fn cpu_sample_ready(previous: Option<StdInstant>, now: StdInstant) -> bool {
 
 impl SystemSampler {
     fn sample(&mut self) -> SystemReadings {
+        if self.system.is_none() {
+            self.system = System::new().ok();
+        }
+        let Some(system) = self.system.as_mut() else {
+            return SystemReadings {
+                cpu: None,
+                ram: None,
+            };
+        };
         let now = StdInstant::now();
         let ready = cpu_sample_ready(self.last_cpu_refresh, now);
         if self.last_cpu_refresh.is_none() || ready {
-            self.system.refresh_cpu_usage();
+            system.refresh_cpu_usage();
             self.last_cpu_refresh = Some(now);
-            self.cpu = if ready && !self.system.cpus().is_empty() {
-                HostReading::new(f64::from(self.system.global_cpu_usage()))
+            self.cpu = if ready && !system.cpus().is_empty() {
+                HostReading::new(f64::from(system.global_cpu_usage()))
             } else {
                 None
             };
         }
 
-        self.system
-            .refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
+        system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
         SystemReadings {
             cpu: self.cpu,
-            ram: HostReading::from_capacity(
-                self.system.total_memory(),
-                self.system.available_memory(),
-            ),
+            ram: HostReading::from_capacity(system.total_memory(), system.available_memory()),
         }
     }
 }
@@ -141,7 +147,11 @@ fn disk_volumes(capacities: impl IntoIterator<Item = (u64, u64)>) -> Vec<HostVol
 }
 
 fn sample_disks(_: &mut ()) -> Vec<HostVolume> {
-    let disks = Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing().with_storage());
+    let Ok(disks) =
+        Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing().with_storage())
+    else {
+        return Vec::new();
+    };
     let mut writable: Vec<_> = disks.iter().filter(|disk| !disk.is_read_only()).collect();
     writable.sort_unstable_by(|left, right| left.mount_point().cmp(right.mount_point()));
     disk_volumes(
@@ -212,14 +222,12 @@ where
     T: Send + Sync + 'static,
 {
     let (sender, receiver) = watch::channel(None);
-    if sysinfo::IS_SUPPORTED_SYSTEM {
-        tauri::async_runtime::spawn(run_sampler(period, sender, move |mut state| {
-            tokio::task::spawn_blocking(move || {
-                let reading = sample(&mut state);
-                (state, reading)
-            })
-        }));
-    }
+    tauri::async_runtime::spawn(run_sampler(period, sender, move |mut state| {
+        tokio::task::spawn_blocking(move || {
+            let reading = sample(&mut state);
+            (state, reading)
+        })
+    }));
     receiver
 }
 

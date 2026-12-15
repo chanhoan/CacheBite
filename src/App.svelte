@@ -12,6 +12,7 @@
     type AppSettings,
     type CollectorModeDiagnostic,
     type HostMetricsWire,
+    type OverlayPlacement,
     type PlatformCapabilities,
     type ProviderBackendStateWire,
     type UpdateStateWire,
@@ -95,6 +96,10 @@
   });
   let resetSignal = $state<{ moment: ResetMoment; key: number } | null>(null);
   let showSettings = $state(false);
+  let overlayPlacement = $state<OverlayPlacement>({
+    horizontal: 'right',
+    vertical: 'up',
+  });
   let updateState = $state<UpdateStateWire | null>(null);
   let hostMetrics = $state<HostMetricsWire | null>(null);
   let petPackage = $state<{
@@ -612,6 +617,17 @@
 <main
   aria-label="CacheBite"
   class:panel={windowLabel === 'panel'}
+  class:overlay={windowLabel === 'overlay'}
+  style:justify-content={windowLabel === 'overlay'
+    ? overlayPlacement.horizontal === 'left'
+      ? 'flex-end'
+      : 'flex-start'
+    : undefined}
+  style:align-items={windowLabel === 'overlay'
+    ? overlayPlacement.vertical === 'up'
+      ? 'flex-end'
+      : 'flex-start'
+    : undefined}
   data-collector-mode-claude={collectorMode?.claude}
   data-collector-mode-codex={collectorMode?.codex}
   data-collector-mode-antigravity={collectorMode?.antigravity}
@@ -701,6 +717,7 @@
           interactionStore.setDragging(dragging);
         }}
         fit={(size, bite, relayout) => gateway.fitOverlay(size, bite, relayout)}
+        onPlacementChange={(next) => (overlayPlacement = next)}
         onTray={(status) => void gateway.updateTray(status).catch(() => {})}
       />
       {#if positionSaveFailed}<p class="status" role="status">
@@ -715,11 +732,20 @@
     display: inline-block;
     font-family: var(--cb-font);
   }
+  /* Anchors the overlay to the side Bite grows from and hides transient
+     overflow while the native window resizes (no scrollbar flash or Bite jump). */
+  main.overlay {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    overflow: hidden;
+  }
   /* A popover taller than the work area is cut to fit by the native side;
      the window scrolls, and the content keeps its natural height. */
   main.panel {
     display: block;
     max-height: 100vh;
+    border-radius: 24px;
     overflow-y: auto;
   }
   .status {

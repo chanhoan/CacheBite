@@ -91,6 +91,7 @@ const pointerEvent = (
   y: number,
   buttons = 1,
   button = 0,
+  pointerId = 1,
 ) => {
   const event = new Event(type, { bubbles: true });
   Object.defineProperties(event, {
@@ -98,6 +99,7 @@ const pointerEvent = (
     clientY: { value: y },
     buttons: { value: buttons },
     button: { value: button },
+    pointerId: { value: pointerId },
   });
   return event;
 };
@@ -222,7 +224,7 @@ const renderApp = (
 ) => render(App, { props: { gateway, notificationAdapter: adapter } });
 
 const asPanel = () => window.history.replaceState({}, '', '/?window=panel');
-const capsule = () => screen.findByRole('group', { name: /Tightest limit/ });
+const capsule = () => screen.findByRole('group', { name: /Main limit/ });
 const bite = () =>
   screen.findByRole('button', { name: /Bite\. Click for details/ });
 const openSettings = async () => {
@@ -239,12 +241,12 @@ describe('overlay window', () => {
     document.documentElement.removeAttribute('data-theme');
   });
 
-  it('hydrates the Compact capsule with the tightest limit and host summary', async () => {
+  it('hydrates the Compact capsule with the main limit and host summary', async () => {
     const { gateway } = fixture({ selectedProviders: ['claude', 'codex'] });
     renderApp(gateway);
 
     expect((await capsule()).getAttribute('aria-label')).toBe(
-      'Tightest limit: Claude weekly, 19 percent left',
+      'Main limit: Claude weekly, 19 percent left',
     );
     expect(screen.getByText('19%')).toBeTruthy();
     expect(screen.getByText('Claude · weekly')).toBeTruthy();
@@ -257,7 +259,7 @@ describe('overlay window', () => {
     await waitFor(() => expect(gateway.getHostMetrics).toHaveBeenCalled());
   });
 
-  it('opens the card on hover and collapses six seconds after the pointer leaves', async () => {
+  it('keeps the card open across a brief pointer gap and closes after leaving', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { gateway } = fixture({ selectedProviders: ['claude', 'codex'] });
     renderApp(gateway);
@@ -271,12 +273,78 @@ describe('overlay window', () => {
     expect(screen.getByText('RAM')).toBeTruthy();
 
     await fireEvent.pointerLeave(stage);
-    await vi.advanceTimersByTimeAsync(5_900);
+    await vi.advanceTimersByTimeAsync(150);
+    await fireEvent.pointerEnter(stage);
+    await vi.advanceTimersByTimeAsync(400);
     expect(screen.queryByText('Claude weekly is getting low')).toBeTruthy();
-    await vi.advanceTimersByTimeAsync(200);
+
+    await fireEvent.pointerLeave(stage);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(screen.queryByText('Claude weekly is getting low')).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(150);
     await waitFor(() =>
       expect(screen.queryByText('Claude weekly is getting low')).toBeNull(),
     );
+  });
+
+  it('reveals the Compact card only after fit_overlay settles and reverses mid-close on re-enter', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let resolveFit!: (placement: {
+      horizontal: 'right' | 'left';
+      vertical: 'up' | 'down';
+    }) => void;
+    const { gateway } = fixture({ selectedProviders: ['claude', 'codex'] });
+    vi.mocked(gateway.fitOverlay).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveFit = resolve;
+        }),
+    );
+    renderApp(gateway);
+    await capsule();
+    const stage = document.querySelector('.stage') as HTMLElement;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 354,
+      bottom: 330,
+      width: 354,
+      height: 330,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    await fireEvent.pointerEnter(stage);
+    const card = await screen.findByLabelText('Usage');
+    expect(card.classList).toContain('opening');
+    expect(card.classList).not.toContain('shown');
+
+    await waitFor(() => expect(gateway.fitOverlay).toHaveBeenCalledTimes(1));
+    resolveFit({ horizontal: 'left', vertical: 'down' });
+    // Placement flipped, so the card waits for the relayout fit too before revealing.
+    await waitFor(() => expect(gateway.fitOverlay).toHaveBeenCalledTimes(2));
+    expect(card.classList).toContain('opening');
+    expect(card.classList).not.toContain('shown');
+    resolveFit({ horizontal: 'left', vertical: 'down' });
+    await vi.advanceTimersByTimeAsync(80);
+    await waitFor(() => expect(card.classList).toContain('shown'));
+    expect(card.classList).not.toContain('opening');
+    const main = screen.getByLabelText('CacheBite');
+    expect(main.style.justifyContent).toBe('flex-end');
+    expect(main.style.alignItems).toBe('flex-start');
+
+    // Leaving past the 200 ms grace enters the 150 ms close fade; re-entering
+    // mid-close restores `.shown` without unmounting the card.
+    await fireEvent.pointerLeave(stage);
+    await vi.advanceTimersByTimeAsync(240);
+    expect(card.classList).not.toContain('shown');
+    expect(screen.queryByLabelText('Usage')).toBe(card);
+
+    await fireEvent.pointerEnter(stage);
+    await waitFor(() => expect(card.classList).toContain('shown'));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(screen.queryByLabelText('Usage')).toBe(card);
   });
 
   it('opens the card for six seconds when the tightest limit passes 80 %', async () => {
@@ -447,7 +515,95 @@ describe('overlay window', () => {
     expect(gateway.openPanel).toHaveBeenCalledOnce();
   });
 
-  it('mirrors the tightest limit to the tray only in the Minimal style', async () => {
+  it('pins Compact, Minimal, tray, and Bite mood to the top-most provider while keeping card header and auto-open on tightest', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { gateway, emit, emitSettings } = fixture({
+      selectedProviders: ['codex', 'claude'],
+    });
+    vi.mocked(gateway.getProviderStates).mockResolvedValue({
+      claude: active('claude', 1, 20, 30),
+      codex: active('codex', 1, 41, 58),
+      antigravity: noSnapshot('antigravity', 'not_installed'),
+    });
+    renderApp(gateway);
+
+    expect((await capsule()).getAttribute('aria-label')).toBe(
+      'Main limit: Codex weekly, 42 percent left',
+    );
+    expect(document.querySelector('.stage')?.getAttribute('data-clip')).toBe(
+      'idle',
+    );
+    await waitFor(() =>
+      expect(gateway.listenProviderStates).toHaveBeenCalled(),
+    );
+
+    // Claude (2nd provider) crosses 80%: card still auto-opens for D1 while Bite stays idle.
+    emit(active('claude', 2, 64, 82));
+    expect(
+      await screen.findByText('Claude weekly is getting low'),
+    ).toBeTruthy();
+    expect(document.querySelector('.stage')?.getAttribute('data-clip')).toBe(
+      'idle',
+    );
+    await vi.advanceTimersByTimeAsync(6_100);
+    await waitFor(() =>
+      expect(screen.queryByText('Claude weekly is getting low')).toBeNull(),
+    );
+    expect((await capsule()).getAttribute('aria-label')).toBe(
+      'Main limit: Codex weekly, 42 percent left',
+    );
+
+    // Reordering Claude to the top immediately switches Compact capsule & Bite mood.
+    emitSettings({
+      ...baseSettings,
+      selectedProviders: ['claude', 'codex'],
+    });
+    await waitFor(() =>
+      expect(
+        document.querySelector('.capsule')?.getAttribute('aria-label'),
+      ).toBe('Main limit: Claude weekly, 18 percent left'),
+    );
+    expect(document.querySelector('.stage')?.getAttribute('data-clip')).toBe(
+      'warn',
+    );
+    cleanup();
+    vi.useRealTimers();
+
+    // Minimal mirrors the top-most provider to glow, badge, mood, and tray.
+    const minimal = fixture({
+      desktopStyle: 'minimal',
+      selectedProviders: ['codex', 'claude'],
+    });
+    renderApp(minimal.gateway);
+    expect(
+      await screen.findByRole('group', { name: 'Bite, idle' }),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(minimal.gateway.updateTray).toHaveBeenCalledWith({
+        title: '42%',
+        tooltip: 'Codex weekly · 42% left',
+        busy: false,
+      }),
+    );
+    cleanup();
+
+    // When the top-most provider has no data, Compact does not fall back to the 2nd provider.
+    const missingTop = fixture({ selectedProviders: ['codex', 'claude'] });
+    vi.mocked(missingTop.gateway.getProviderStates).mockResolvedValue({
+      claude: active('claude'),
+      codex: noSnapshot('codex', 'not_signed_in'),
+      antigravity: noSnapshot('antigravity', 'not_installed'),
+    });
+    renderApp(missingTop.gateway);
+    expect(
+      await screen.findByRole('group', { name: 'Codex · Sign in needed' }),
+    ).toBeTruthy();
+    expect(document.querySelector('.stage')?.getAttribute('data-clip')).toBe(
+      'sleep',
+    );
+  });
+
+  it('mirrors the main limit to the tray only in the Minimal style', async () => {
     const minimal = fixture({ desktopStyle: 'minimal' });
     renderApp(minimal.gateway);
     expect(
@@ -1016,6 +1172,189 @@ describe('settings', () => {
     );
   });
 
+  it('reorders providers via pointer drag on handle or row body and handles taps and cancels', async () => {
+    asPanel();
+    const { gateway } = fixture({
+      selectedProviders: ['claude', 'codex', 'antigravity'],
+    });
+    vi.mocked(gateway.getProviderStates).mockResolvedValue({
+      claude: active('claude'),
+      codex: active('codex'),
+      antigravity: active('antigravity', 1, 5, 28),
+    });
+    renderApp(gateway);
+    await openSettings();
+
+    const mockBands = (order: readonly string[]) => {
+      order.forEach((provider, index) => {
+        const row = document.querySelector(
+          `[data-provider="${provider}"]`,
+        ) as HTMLElement;
+        vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({
+          left: 0,
+          top: index * 44,
+          right: 312,
+          bottom: (index + 1) * 44,
+          width: 312,
+          height: 44,
+          x: 0,
+          y: index * 44,
+          toJSON: () => ({}),
+        });
+      });
+    };
+
+    // Drag Antigravity from its handle (index 2) to the top (index 0).
+    mockBands(['claude', 'codex', 'antigravity']);
+    const agyHandle = screen.getByRole('button', {
+      name: /Reorder Antigravity/,
+    });
+    await fireEvent(agyHandle, pointerEvent('pointerdown', 20, 110));
+    await fireEvent(window, pointerEvent('pointermove', 20, 10));
+    expect(
+      document.querySelector('[data-provider="antigravity"]')?.classList,
+    ).toContain('dragging');
+    expect(
+      document.querySelector('[data-provider="claude"]')?.classList,
+    ).toContain('drop-before');
+    await fireEvent(window, pointerEvent('pointerup', 20, 10, 0));
+    await waitFor(() =>
+      expect(gateway.updateSettings).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          selectedProviders: ['antigravity', 'claude', 'codex'],
+        }),
+      ),
+    );
+
+    // Drag Claude from its row text body (index 1) to the bottom (index 2).
+    mockBands(['antigravity', 'claude', 'codex']);
+    const claudeLabel = document.querySelector(
+      '[data-provider="claude"] .text',
+    ) as HTMLElement;
+    await fireEvent(claudeLabel, pointerEvent('pointerdown', 80, 66));
+    await fireEvent(window, pointerEvent('pointermove', 80, 125));
+    expect(
+      document.querySelector('[data-provider="codex"]')?.classList,
+    ).toContain('drop-after');
+    await fireEvent(window, pointerEvent('pointerup', 80, 125, 0));
+    await waitFor(() =>
+      expect(gateway.updateSettings).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          selectedProviders: ['antigravity', 'codex', 'claude'],
+        }),
+      ),
+    );
+
+    // Escape, pointercancel, and released-buttons pointermove cancel without saving.
+    const writesBeforeCancel = vi.mocked(gateway.updateSettings).mock.calls
+      .length;
+    mockBands(['antigravity', 'codex', 'claude']);
+    const codexRow = document.querySelector(
+      '[data-provider="codex"] .text',
+    ) as HTMLElement;
+    await fireEvent(codexRow, pointerEvent('pointerdown', 80, 66));
+    await fireEvent(window, pointerEvent('pointermove', 80, 10));
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    await fireEvent(window, pointerEvent('pointerup', 80, 10, 0));
+
+    await fireEvent(codexRow, pointerEvent('pointerdown', 80, 66));
+    await fireEvent(window, pointerEvent('pointermove', 80, 10, 0));
+
+    // A short tap (< 4px) focuses the row's handle instead of reordering.
+    await fireEvent(codexRow, pointerEvent('pointerdown', 80, 66));
+    await fireEvent(window, pointerEvent('pointerup', 80, 67, 0));
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: /Reorder Codex/ }),
+    );
+    expect(gateway.updateSettings).toHaveBeenCalledTimes(writesBeforeCancel);
+  });
+
+  it('reorders with Alt + arrows from Switch or clicked row and preserves focus across consecutive moves', async () => {
+    asPanel();
+    const { gateway } = fixture({
+      selectedProviders: ['claude', 'codex', 'antigravity'],
+    });
+    vi.mocked(gateway.getProviderStates).mockResolvedValue({
+      claude: active('claude'),
+      codex: active('codex'),
+      antigravity: active('antigravity', 1, 5, 28),
+    });
+    renderApp(gateway);
+    await openSettings();
+
+    // Focus Codex's Switch and move it up and back down: Switch keeps focus.
+    const codexSwitch = screen.getByRole('switch', { name: 'Show Codex' });
+    codexSwitch.focus();
+    await fireEvent.keyDown(codexSwitch, { key: 'ArrowUp', altKey: true });
+    await waitFor(() =>
+      expect(gateway.updateSettings).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          selectedProviders: ['codex', 'claude', 'antigravity'],
+        }),
+      ),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(codexSwitch));
+
+    await fireEvent.keyDown(codexSwitch, { key: 'ArrowDown', altKey: true });
+    await waitFor(() =>
+      expect(gateway.updateSettings).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          selectedProviders: ['claude', 'codex', 'antigravity'],
+        }),
+      ),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(codexSwitch));
+
+    // Click Antigravity's row text to focus its handle, then move up twice in a row.
+    const agyText = document.querySelector(
+      '[data-provider="antigravity"] .text',
+    ) as HTMLElement;
+    const agyHandle = screen.getByRole('button', {
+      name: /Reorder Antigravity/,
+    });
+    await fireEvent(agyText, pointerEvent('pointerdown', 80, 110));
+    await fireEvent(window, pointerEvent('pointerup', 80, 110, 0));
+    expect(document.activeElement).toBe(agyHandle);
+
+    await fireEvent.keyDown(agyHandle, { key: 'ArrowUp', altKey: true });
+    await waitFor(() =>
+      expect(gateway.updateSettings).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          selectedProviders: ['claude', 'antigravity', 'codex'],
+        }),
+      ),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(agyHandle));
+
+    await fireEvent.keyDown(agyHandle, { key: 'ArrowUp', altKey: true });
+    await waitFor(() =>
+      expect(gateway.updateSettings).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          selectedProviders: ['antigravity', 'claude', 'codex'],
+        }),
+      ),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(agyHandle));
+
+    // Alt + ArrowLeft and Alt keyup are prevented to block WebView2 nav/menu traps.
+    const leftEvent = new KeyboardEvent('keydown', {
+      key: 'ArrowLeft',
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    agyHandle.dispatchEvent(leftEvent);
+    expect(leftEvent.defaultPrevented).toBe(true);
+
+    const altUp = new KeyboardEvent('keyup', {
+      key: 'Alt',
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(altUp);
+    expect(altUp.defaultPrevented).toBe(true);
+  });
+
   it('saves the chosen Antigravity group and leaves the re-read to the native side', async () => {
     asPanel();
     const { gateway } = fixture({
@@ -1245,9 +1584,11 @@ describe('settings', () => {
       currentVersion: '2.0.0',
       status: { status: 'available', version: '2.1.0', notes: null },
     });
-    await fireEvent.click(
-      await screen.findByRole('button', { name: 'Update available — 2.1.0' }),
-    );
+    const updateButton = await screen.findByRole('button', {
+      name: 'Update available — 2.1.0',
+    });
+    expect(updateButton.closest('.row')?.classList).toContain('version-update');
+    await fireEvent.click(updateButton);
     expect(gateway.installUpdate).toHaveBeenCalledOnce();
 
     emitUpdate({

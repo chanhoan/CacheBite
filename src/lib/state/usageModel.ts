@@ -217,11 +217,21 @@ export function tightest(rows: readonly UsageRow[]): Tightest | null {
   }, null);
 }
 
-/** Bite's mood: the tightest limit with data (PRD), or asleep with none. */
+/**
+ * The top-most visible selected provider's worst window, or `null` when it
+ * has no numbers yet. Never falls back to a lower-ranked provider.
+ */
+export function primaryLimit(rows: readonly UsageRow[]): Tightest | null {
+  const first = rows[0];
+  if (!first?.worst) return null;
+  return { provider: first.provider, name: first.name, meter: first.worst };
+}
+
+/** Bite's mood: the top-most selected provider's worst window, or asleep with none. */
 export function biteMood(
   rows: readonly UsageRow[],
 ): 'sleep' | 'idle' | 'warn' | 'critical' {
-  const top = tightest(rows);
+  const top = primaryLimit(rows);
   if (!top) return 'sleep';
   const used = top.meter.usedPercent;
   return used >= 90 ? 'critical' : used >= 70 ? 'warn' : 'idle';
@@ -274,6 +284,13 @@ const SHORT_STATE: Partial<Record<RowStatus, string>> = {
   error: 'Could not fetch usage',
 };
 
+/** "Claude · Sign in needed" when the main provider has no numbers and is not loading. */
+const primaryNoDataTitle = (first: UsageRow | undefined): string | null => {
+  if (!first || first.status === 'loading') return null;
+  const word = SHORT_STATE[first.status];
+  return word ? `${first.name} · ${word}` : null;
+};
+
 /** "Claude · Sign in needed" when no provider has numbers and none is loading. */
 const noDataTitle = (rows: readonly UsageRow[]): string | null => {
   if (rows.some((row) => row.status === 'loading')) return null;
@@ -290,12 +307,12 @@ export function capsuleCopy(
   reset: ResetMoment | null,
   nowMs: number,
 ): CapsuleCopy {
-  const top = tightest(rows);
+  const first = rows[0];
+  const top = primaryLimit(rows);
   const word = readingWord(displayAs);
-  const topStatus = rows.find((row) => row.provider === top?.provider)?.status;
-  const dimmed = topStatus === 'stale' || topStatus === 'offline';
+  const dimmed = first?.status === 'stale' || first?.status === 'offline';
   const aria = top
-    ? `Tightest limit: ${top.name} ${windowName(top.meter.window)}, ${top.meter.shownPercent} percent ${word}`
+    ? `Main limit: ${top.name} ${windowName(top.meter.window)}, ${top.meter.shownPercent} percent ${word}`
     : 'Checking your limits';
   if (state === 'refreshing')
     return {
@@ -318,7 +335,7 @@ export function capsuleCopy(
       aria,
     };
   if (!top) {
-    const title = noDataTitle(rows);
+    const title = primaryNoDataTitle(first);
     return title
       ? {
           value: null,
@@ -499,10 +516,9 @@ export function ambientCopy(
   asleep: boolean,
   state: SurfaceState,
 ): AmbientCopy {
-  const top = tightest(rows);
-  const dimmed = rows.some(
-    (row) => row.status === 'stale' || row.status === 'offline',
-  );
+  const first = rows[0];
+  const top = primaryLimit(rows);
+  const dimmed = first?.status === 'stale' || first?.status === 'offline';
   if (state === 'reset') return { glow: 'reset', badge: 'Reset', dimmed };
   if (asleep || !top) return { glow: 'none', badge: null, dimmed };
   const used = top.meter.usedPercent;
@@ -524,7 +540,7 @@ export function trayStatus(
   readonly tooltip: string;
   readonly busy: boolean;
 } {
-  const top = tightest(rows);
+  const top = primaryLimit(rows);
   if (!top) return { title: '', tooltip: 'CacheBite', busy };
   const value = `${top.meter.shownPercent}%`;
   return {
