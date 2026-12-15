@@ -19,8 +19,10 @@ import type {
  * artboard and compared value for value. Query parameters pick the variant:
  *
  * - `providers=1|2|3` — how many are selected, in Claude, Codex, Antigravity order
+ * - `order=codex,claude,...` — explicit provider selection order (overrides `providers`)
  * - `scenario=healthy|calm|mixed|offline|loading`
  * - `style=compact|full|minimal`, `displayAs=remaining|used`
+ * - `update=up_to_date|available` — Settings version-row update status
  *
  * Defaults (`3`, `healthy`, `compact`, `remaining`) are the artifact's defaults.
  */
@@ -52,6 +54,18 @@ const scenario = (): Scenario =>
 const selectionSize = (): 1 | 2 | 3 => {
   const count = Number(query().get('providers'));
   return count === 1 || count === 2 ? count : 3;
+};
+
+const selectedOrder = (): ProviderSelection => {
+  const raw = query().get('order');
+  if (raw) {
+    const parsed = raw
+      .split(',')
+      .filter((entry): entry is Provider => ORDER.includes(entry as Provider))
+      .filter((entry, index, list) => list.indexOf(entry) === index);
+    if (parsed.length > 0) return parsed as unknown as ProviderSelection;
+  }
+  return ORDER.slice(0, selectionSize()) as unknown as ProviderSelection;
 };
 
 const inMinutes = (minutes: number): string =>
@@ -175,10 +189,7 @@ export const fixtureProviderState = (
 
 const fixtureSettings = (): AppSettings => ({
   schemaVersion: 8,
-  selectedProviders: ORDER.slice(
-    0,
-    selectionSize(),
-  ) as unknown as ProviderSelection,
+  selectedProviders: selectedOrder(),
   selectedPetId: 'bite',
   bubblesEnabled: true,
   startAtLogin: false,
@@ -269,10 +280,20 @@ export const rendererFixtureGateway: AppGateway = {
   resizePanel: async () => undefined,
   hidePanel: async () => undefined,
   quit: async () => undefined,
-  getUpdateState: async () => ({
-    currentVersion: '2.0.0',
-    status: { status: 'up_to_date' },
-  }),
+  getUpdateState: async () =>
+    query().get('update') === 'available'
+      ? {
+          currentVersion: '0.2.0-beta.1',
+          status: {
+            status: 'available',
+            version: '0.2.0-beta.2',
+            notes: null,
+          },
+        }
+      : {
+          currentVersion: '2.0.0',
+          status: { status: 'up_to_date' },
+        },
   listenUpdateState: async () => () => undefined,
   checkForUpdate: async () => undefined,
   installUpdate: async () => undefined,
