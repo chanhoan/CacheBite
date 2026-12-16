@@ -18,7 +18,7 @@ body:
     attributes:
       label: Build
       description: The release tag you installed, and which installer.
-      placeholder: v0.1.0-beta.1, Windows MSI
+      placeholder: v0.2.1-beta.1, Windows MSI
     validations:
       required: true
   - type: input
@@ -30,13 +30,27 @@ body:
     validations:
       required: true
   - type: dropdown
+    id: desktop-style
+    attributes:
+      label: Desktop style
+      description: Selected under Settings → Style.
+      options:
+        - Compact
+        - Full
+        - Minimal (On desktop)
+        - Minimal (Tray only)
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
     id: primary-provider
     attributes:
-      label: Primary provider
-      description: The provider driving the usage ring in Settings.
+      label: First (main) provider
+      description: The top selected provider under Settings → Providers.
       options:
         - Claude
         - Codex
+        - Antigravity
         - Not sure
     validations:
       required: true
@@ -52,16 +66,16 @@ body:
     attributes:
       label: Steps to reproduce
       placeholder: |
-        1. Drag the pet to the second display
-        2. Release it and move the mouse
-        3. The pet stays in its drag pose
+        1. Switch Desktop style to Minimal (Tray only)
+        2. Click the taskbar island / menu bar item
+        3. Describe what happened
     validations:
       required: true
   - type: textarea
     id: displays
     attributes:
       label: Display setup
-      description: Relevant for anything about position, panel placement, or scaling.
+      description: Relevant for anything about position, panel placement, taskbar island, or scaling.
       placeholder: 2 displays, 2560x1440 at 150% primary and 1920x1080 at 100% to the left
     validations:
       required: false
@@ -69,7 +83,7 @@ body:
     id: extra
     attributes:
       label: Anything else
-      description: Screenshots of the pet or panel are welcome.
+      description: Other enabled providers, WSL setup, or screenshots of Bite, the widget, or the panel.
     validations:
       required: false
   - type: checkboxes
