@@ -181,21 +181,22 @@ jobs:
 
           Verify a download against `SHA256SUMS.txt` before installing.
 
-          CacheBite checks for newer signed releases and offers them in the
-          panel with **Install** and **Later**. Installing downloads the build
-          for your platform, verifies its signature, installs it over the
-          current one, and restarts CacheBite.
+          CacheBite checks automatically for newer signed releases and shows the
+          status on the **Version** row in **Settings → General**. Clicking
+          **Update available — <version>** downloads the build for your
+          platform, verifies its signature, installs it over the current one,
+          and restarts CacheBite.
 
           Builds up to and including `v0.1.0-beta.3` predate the updater and
-          cannot update themselves. Install the first updater-enabled release
-          by hand once; later ones arrive in-app.
+          cannot update themselves. Install an updater-enabled release by hand
+          once; later ones arrive in-app.
 
           In-app installation is verified on Windows. macOS and Linux artifacts
           are published and signed and the app will attempt the install, but
           replacing an unsigned macOS bundle and rewriting a running AppImage
-          are not yet confirmed on real hardware. If it fails there the panel
-          says so, your existing build keeps running, and you can install by
-          hand — please report it.
+          are not yet confirmed on real hardware. If it fails there,
+          **Settings → General** shows `Update failed`, your existing build
+          keeps running, and you can install by hand — please report it.
           NOTES
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
