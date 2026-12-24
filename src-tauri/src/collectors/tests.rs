@@ -1152,6 +1152,68 @@ fn credential_parser_rejects_an_empty_token_even_when_a_tier_is_present() {
 }
 
 #[test]
+fn credential_parser_treats_an_expired_token_as_absent() {
+    assert!(
+        parse_token_bytes(br#"{"claudeAiOauth":{"accessToken":"t","expiresAt":1}}"#)
+            .unwrap()
+            .is_none()
+    );
+    assert!(parse_token_bytes(
+        br#"{"claudeAiOauth":{"accessToken":"t","expiresAt":4102444800000}}"#
+    )
+    .unwrap()
+    .is_some());
+}
+
+#[test]
+fn broker_reports_missing_when_only_file_credential_is_expired() {
+    let root = tempdir();
+    let expired = root.path().join("claude.json");
+    fs::write(
+        &expired,
+        r#"{"claudeAiOauth":{"accessToken":"expired","expiresAt":1}}"#,
+    )
+    .unwrap();
+    let broker = CredentialBroker::new(
+        BTreeMap::new(),
+        CredentialLocations {
+            claude: vec![expired],
+        },
+    );
+    assert!(matches!(
+        broker.claude_token(),
+        Err(CollectorError::CredentialsMissing)
+    ));
+}
+
+#[test]
+fn broker_skips_expired_file_credential_for_a_valid_second_file() {
+    let root = tempdir();
+    let expired = root.path().join("active.json");
+    let valid = root.path().join("default.json");
+    fs::write(
+        &expired,
+        r#"{"claudeAiOauth":{"accessToken":"expired","expiresAt":1}}"#,
+    )
+    .unwrap();
+    fs::write(
+        &valid,
+        r#"{"claudeAiOauth":{"accessToken":"valid","expiresAt":4102444800000}}"#,
+    )
+    .unwrap();
+    let broker = CredentialBroker::new(
+        BTreeMap::new(),
+        CredentialLocations {
+            claude: vec![expired, valid],
+        },
+    );
+    assert_eq!(
+        broker.claude_token().unwrap().token.expose_secret(),
+        "valid"
+    );
+}
+
+#[test]
 fn broker_reports_no_tier_for_an_environment_token() {
     let root = tempdir();
     let file = root.path().join("claude.json");
