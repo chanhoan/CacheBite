@@ -60,7 +60,7 @@
 
 ### 처음 실행하기 전에
 
-- **Claude**: 이 컴퓨터에서 Claude Code에 로그인되어 있어야 합니다. Windows에서 로컬 자격 증명이 없으면 WSL의 Claude Code 자격 증명을 자동으로 찾습니다.
+- **Claude**: 이 컴퓨터에서 Claude Code에 로그인되어 있어야 합니다. Windows에서 로컬 자격 증명이 없거나 만료됐으면 WSL의 Claude Code 자격 증명을 자동으로 찾습니다.
 - **Codex**: `codex` CLI가 `PATH`에 있고 로그인된 상태여야 합니다. Windows에서 `PATH`에 없으면 WSL의 `codex`를 자동으로 찾습니다.
 - **Antigravity**: `agy` CLI가 `PATH`에 있고 **Google 계정으로** 로그인된 상태여야 합니다. API 키로 로그인하면 구독 할당량이 없으므로 `No quota for this sign-in` 상태로 표시됩니다.
 - 세 가지를 모두 쓸 필요는 없습니다. 처음 실행하면 기본으로 Claude가 켜져 있으며, `Settings → Providers`에서 쓰는 제공자만 켜고 순서를 바꿀 수 있습니다. 설치되지 않은 CLI는 토글이 비활성화되며, 로그인하지 않은 제공자는 데이터가 있는 것처럼 꾸미지 않고 상태(예: `Claude · Sign in needed`)를 그대로 보여줍니다.

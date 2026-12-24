@@ -122,6 +122,17 @@ pub(crate) fn parse_token_bytes(contents: &[u8]) -> Result<Option<ClaudeCredenti
         return Err(());
     }
     let mut wire: ClaudeCredentials = serde_json::from_slice(contents).map_err(|_| ())?;
+    // An expired token would only earn a 401 and block the WSL fallback, so it
+    // counts as absent here.
+    let now_ms = time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000;
+    if wire
+        .claude_ai_oauth
+        .as_ref()
+        .and_then(|oauth| oauth.expires_at)
+        .is_some_and(|expires_at| i128::from(expires_at) <= now_ms)
+    {
+        return Ok(None);
+    }
     // Read the tier before the token is taken: the tier lives in the same
     // nested object, and taking the token first is a refactor away from
     // leaving this reading an emptied struct.
@@ -170,10 +181,13 @@ impl Drop for ClaudeCredentials {
 struct OAuthCredentials {
     #[serde(rename = "accessToken")]
     access_token: Option<String>,
-    // The one field beyond the token this parser opens. Claude Code's own
-    // `/status` reads the tier from here; the usage endpoint does not carry it
-    // (checked — 18 top-level keys, none a tier). `rateLimitTier` sits beside
-    // it and is deliberately left unparsed: nothing displays it.
+    // Unix milliseconds. Past this instant the token is treated as absent.
+    #[serde(rename = "expiresAt")]
+    expires_at: Option<i64>,
+    // The tier beside the token. Claude Code's own `/status` reads it from
+    // here; the usage endpoint does not carry it (checked — 18 top-level keys,
+    // none a tier). `rateLimitTier` sits beside it and is deliberately left
+    // unparsed: nothing displays it.
     #[serde(rename = "subscriptionType")]
     subscription_type: Option<String>,
 }
