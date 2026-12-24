@@ -85,11 +85,11 @@ importers:
         specifier: 31.2.0
         version: 31.2.0
       prettier:
-        specifier: 3.6.2
-        version: 3.6.2
+        specifier: 3.10.3
+        version: 3.10.3
       prettier-plugin-svelte:
         specifier: 4.2.0
-        version: 4.2.0(prettier@3.6.2)(svelte@5.60.2(@typescript-eslint/types@8.41.0))
+        version: 4.2.0(prettier@3.10.3)(svelte@5.60.2(@typescript-eslint/types@8.41.0))
       svelte:
         specifier: 5.60.2
         version: 5.60.2(@typescript-eslint/types@8.41.0)
@@ -2525,8 +2525,8 @@ packages:
       prettier: ^3.0.0
       svelte: ^5.0.0
 
-  prettier@3.6.2:
-    resolution: {integrity: sha512-I7AIg5boAr5R0FFtJ6rCfD+LFsWHp81dolrFD8S79U9tb8Az2nGrJncnMSnys+bpQJfRUzqs9hnA81OAA3hCuQ==}
+  prettier@3.10.3:
+    resolution: {integrity: sha512-BTnIlluKDaNehpeqxmLdnGWzqQymkp9A7bk0oPcKBeXaTGreVa0Kc/Wmu/T1baKNCbxvDPBVCaRP4ZGCfL16QA==}
     engines: {node: '>=14'}
     hasBin: true
 
@@ -5740,12 +5740,12 @@ snapshots:
 
   prelude-ls@1.2.1: {}
 
-  prettier-plugin-svelte@4.2.0(prettier@3.6.2)(svelte@5.60.2(@typescript-eslint/types@8.41.0)):
+  prettier-plugin-svelte@4.2.0(prettier@3.10.3)(svelte@5.60.2(@typescript-eslint/types@8.41.0)):
     dependencies:
-      prettier: 3.6.2
+      prettier: 3.10.3
       svelte: 5.60.2(@typescript-eslint/types@8.41.0)
 
-  prettier@3.6.2: {}
+  prettier@3.10.3: {}
 
   pretty-format@27.5.1:
     dependencies:
