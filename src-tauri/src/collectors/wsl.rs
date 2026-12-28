@@ -18,8 +18,11 @@ pub const CODEX_LAUNCH_SCRIPT: &str = "exec setsid --wait bash -lc 'printf \"\\n
 const CODEX_INTERACTIVE_PROBE_SCRIPT: &str = "bash -ic 'type -P codex >/dev/null 2>&1'";
 pub(crate) const CODEX_INTERACTIVE_LAUNCH_SCRIPT: &str = "exec setsid --wait bash -ic 'printf \"\\nCACHEBITE_PGID:%s\\n\" \"$$\"; exec codex -s read-only -a never app-server'";
 pub const CODEX_CLEANUP_SCRIPT: &str = "case \"$1\" in ''|*[!0-9]*) exit 1;; esac; if ! kill -0 -- \"-$1\" 2>/dev/null; then exit 0; fi; kill -KILL -- \"-$1\" 2>/dev/null || exit 1; i=0; while kill -0 -- \"-$1\" 2>/dev/null; do i=$((i+1)); [ \"$i\" -lt 20 ] || exit 1; sleep 0.05 || exit 1; done";
+// Must stay well above the 10 s WSL's init may spend creating the login session:
+// killing wsl.exe while init still owes it a reply crashes init with EPIPE, and
+// every new WSL session then fails with E_UNEXPECTED until WSL is restarted.
 #[cfg(windows)]
-const PROCESS_TIMEOUT: Duration = Duration::from_secs(5);
+const PROCESS_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Eq, PartialEq)]
 pub struct ProcessOutput {
