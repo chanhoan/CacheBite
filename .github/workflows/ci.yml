@@ -63,7 +63,9 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           cargo install cargo-audit --version 0.22.2 --locked
-          cargo audit --file src-tauri/Cargo.lock
+          # RUSTSEC-2026-0724 (zbus) is fixed in the locked 5.19.1, but the
+          # advisory only lists >=6.9.0 as patched. Drop once it lists 5.19.1.
+          cargo audit --file src-tauri/Cargo.lock --ignore RUSTSEC-2026-0724
       - name: Secret and production-endpoint guard
         if: ${{ !cancelled() }}
         run: |
