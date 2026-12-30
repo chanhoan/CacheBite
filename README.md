@@ -5,8 +5,9 @@
 <h1 align="center">CacheBite</h1>
 
 <p align="center">
-  Claude · Codex · Antigravity 사용량과 이 PC의 CPU/RAM/Disk를 한눈에 보여주는 작은 데스크톱 펫, <b>Bite</b>입니다.<br />
-  인증 정보는 로컬에서만 다루며, 현재 베타 버전으로 제공됩니다.
+  <b>Claude · Codex · Antigravity 사용량을 보여주는 데스크톱 펫 앱입니다.</b><br />
+  사용량을 보려고 매번 웹을 열거나 명령을 입력하지 않아도 됩니다.<br />
+  Windows · macOS · Linux 지원 · 인증 정보는 CacheBite 서버를 거치지 않음 · 베타
 </p>
 
 <p align="center">
@@ -30,6 +31,15 @@
   <a href="#업데이트">업데이트</a> ·
   <a href="#개인정보-보호">개인정보 보호</a> ·
   <a href="#베타-버전-상태와-제한사항">베타 버전 상태</a>
+</p>
+
+<p align="center">
+  <img
+    src="docs/assets/demo.gif"
+    alt="Bite 옆 캡슐에 남은 한도가 표시되고, 마우스를 올리면 카드가 펼쳐지며, 한도가 거의 차면 Bite의 표정이 바뀌고 사용량 패널이 열리는 데모"
+    width="790"
+  /><br />
+  <sub>데모용 수치로 녹화한 화면입니다.</sub>
 </p>
 
 <p align="center">
@@ -197,4 +207,4 @@ CacheBite는 GitHub Releases에 게시된 업데이트 매니페스트를 확인
 
 ## 라이선스
 
-아직 프로젝트 라이선스가 정해지지 않았습니다. 라이선스가 추가되기 전까지 모든 권리는 저작권자에게 있습니다.
+[MIT](LICENSE). 단, 제공자 이름과 로고는 각 소유자의 상표이며 이 라이선스에 포함되지 않습니다.

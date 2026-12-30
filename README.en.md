@@ -5,8 +5,9 @@
 <h1 align="center">CacheBite</h1>
 
 <p align="center">
-  <b>Bite</b> is a tiny desktop pet that shows your Claude · Codex · Antigravity usage and this PC's CPU/RAM/Disk at a glance.<br />
-  Credentials stay local. CacheBite is currently in beta.
+  <b>A desktop pet app that shows your Claude · Codex · Antigravity usage.</b><br />
+  No more opening a web page or running a command every time you want to check.<br />
+  Windows · macOS · Linux · Credentials never pass through a CacheBite server · Beta
 </p>
 
 <p align="center">
@@ -30,6 +31,15 @@
   <a href="#updates">Updates</a> ·
   <a href="#privacy">Privacy</a> ·
   <a href="#beta-status-and-limitations">Beta status</a>
+</p>
+
+<p align="center">
+  <img
+    src="docs/assets/demo.gif"
+    alt="A capsule beside Bite shows the remaining limit, hovering expands it into a card, Bite's expression changes when a limit is almost out, and the usage panel opens"
+    width="790"
+  /><br />
+  <sub>Recorded with demo data.</sub>
 </p>
 
 <p align="center">
@@ -197,4 +207,4 @@ The renderer never talks to the updater. Checking, downloading, signature verifi
 
 ## License
 
-No project license has been selected yet. Until one is added, all rights are reserved.
+[MIT](LICENSE). Provider names and logos are trademarks of their respective owners and are not covered by this license.
