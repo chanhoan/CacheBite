@@ -5,7 +5,7 @@
 <h1 align="center">CacheBite</h1>
 
 <p align="center">
-  <b>Claude · Codex · Antigravity 한도를 데스크톱에 늘 띄워 두는 작은 펫, Bite입니다.</b><br />
+  <b>Claude · Codex · Antigravity 사용량을 보여주는 데스크톱 펫 앱입니다.</b><br />
   사용량을 보려고 매번 웹을 열거나 명령을 입력하지 않아도 됩니다.<br />
   Windows · macOS · Linux 지원 · 인증 정보는 CacheBite 서버를 거치지 않음 · 베타
 </p>
@@ -207,4 +207,4 @@ CacheBite는 GitHub Releases에 게시된 업데이트 매니페스트를 확인
 
 ## 라이선스
 
-아직 프로젝트 라이선스가 정해지지 않았습니다. 라이선스가 추가되기 전까지 모든 권리는 저작권자에게 있습니다.
+[MIT](LICENSE). 단, 제공자 이름과 로고는 각 소유자의 상표이며 이 라이선스에 포함되지 않습니다.

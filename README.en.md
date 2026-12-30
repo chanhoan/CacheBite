@@ -5,7 +5,7 @@
 <h1 align="center">CacheBite</h1>
 
 <p align="center">
-  <b>Meet Bite, a tiny desktop pet that keeps your Claude · Codex · Antigravity limits in view.</b><br />
+  <b>A desktop pet app that shows your Claude · Codex · Antigravity usage.</b><br />
   No more opening a web page or running a command every time you want to check.<br />
   Windows · macOS · Linux · Credentials never pass through a CacheBite server · Beta
 </p>
@@ -207,4 +207,4 @@ The renderer never talks to the updater. Checking, downloading, signature verifi
 
 ## License
 
-No project license has been selected yet. Until one is added, all rights are reserved.
+[MIT](LICENSE). Provider names and logos are trademarks of their respective owners and are not covered by this license.

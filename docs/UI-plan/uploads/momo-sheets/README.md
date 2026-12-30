@@ -10,7 +10,7 @@ pose the animation sheets were generated against, and is not used for frames.
 The sheets are AI-generated (ChatGPT image generation, 2026-08-04) from a
 text prompt describing the character and per-frame motion deltas; there is no
 third-party source artwork. They were contributed by @gd-dg and are provided
-under the repository's license terms once a project license is adopted.
+under the repository's MIT license.
 
 The checked-in PNGs are palette-quantized (256 colours) copies of the raw
 generations to keep the repository small; the raw outputs carried no
