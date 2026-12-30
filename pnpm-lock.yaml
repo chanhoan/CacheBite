@@ -50,13 +50,13 @@ importers:
         version: 6.8.0
       '@testing-library/svelte':
         specifier: 5.2.8
-        version: 5.2.8(svelte@5.60.2(@typescript-eslint/types@8.41.0))(vite@7.3.8(@types/node@26.6.12)(jiti@2.7.0)(tsx@4.23.9)(yaml@2.9.0))(vitest@3.2.7(@types/node@26.6.12)(jiti@2.7.0)(jsdom@31.2.0)(tsx@4.23.9)(yaml@2.9.0))
+        version: 5.2.8(svelte@5.60.2(@typescript-eslint/types@8.41.0))(vite@7.3.8(@types/node@26.6.12)(jiti@2.7.0)(tsx@4.23.9)(yaml@2.9.0))(vitest@3.2.7(@types/node@26.6.12)(jiti@2.7.0)(jsdom@31.3.0)(tsx@4.23.9)(yaml@2.9.0))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
       '@vitest/coverage-v8':
         specifier: 3.2.7
-        version: 3.2.7(vitest@3.2.7(@types/node@26.6.12)(jiti@2.7.0)(jsdom@31.2.0)(tsx@4.23.9)(yaml@2.9.0))
+        version: 3.2.7(vitest@3.2.7(@types/node@26.6.12)(jiti@2.7.0)(jsdom@31.3.0)(tsx@4.23.9)(yaml@2.9.0))
       '@wdio/cli':
         specifier: 9.31.2
         version: 9.31.2(@types/node@26.6.12)(expect-webdriverio@6.1.0)
@@ -82,8 +82,8 @@ importers:
         specifier: 17.11.0
         version: 17.11.0
       jsdom:
-        specifier: 31.2.0
-        version: 31.2.0
+        specifier: 31.3.0
+        version: 31.3.0
       prettier:
         specifier: 3.6.2
         version: 3.6.2
@@ -107,7 +107,7 @@ importers:
         version: 7.3.8(@types/node@26.6.12)(jiti@2.7.0)(tsx@4.23.9)(yaml@2.9.0)
       vitest:
         specifier: 3.2.7
-        version: 3.2.7(@types/node@26.6.12)(jiti@2.7.0)(jsdom@31.2.0)(tsx@4.23.9)(yaml@2.9.0)
+        version: 3.2.7(@types/node@26.6.12)(jiti@2.7.0)(jsdom@31.3.0)(tsx@4.23.9)(yaml@2.9.0)
 
 packages:
 
@@ -1373,6 +1373,9 @@ packages:
     resolution: {integrity: sha512-7NzBL0rN6fMUW+f7A6Io4h40qQlG+xGmtMxfbnH/K7TAtt8JQWVQK+6g0UXKMeVJoyV5EkkNsErQ8pVD3bLHbA==}
     engines: {node: ^12.17.0 || ^14.13 || >=16.0.0}
 
+  character-entities@2.0.2:
+    resolution: {integrity: sha512-shx7oQ0Awen/BRIdkjkvz54PnEEI/EjwXDSIZp86/KKdbafHh1Df/RYGBhn4hbe2+uKC9FnT5UCEdyPz3ai9hQ==}
+
   chardet@2.2.0:
     resolution: {integrity: sha512-rddelWYNPRrXq6PtNEN2S3f6t9ILzvqaN5pVgi4kqt9jHQaXIial9PznB5iSPVlQSLNaaH22ItWz3EJtQ10+OA==}
 
@@ -2151,8 +2154,8 @@ packages:
     resolution: {integrity: sha512-SFNOvSJ+Dgf/9An904Yx+CgSlIPCkIpao4qo51lpee25TIRejdH3rhR4EZMGoNx3/TP3O+wzWuiTFl4sqbltzA==}
     hasBin: true
 
-  jsdom@31.2.0:
-    resolution: {integrity: sha512-caXr7Roz//+6iDEMOs+qZr0Fs9CPMx2AErFoDQmmGA14mM4iefbbcikeY5odc8OtlqLaObaB/5P1nlgNzkh9RA==}
+  jsdom@31.3.0:
+    resolution: {integrity: sha512-hyf2HAV7ephSEDFJmJDEgNqPb303dTULcAgSJWnbNMzSd1Rcaj/CNZ6NUKnA3b59WvlMnq4jufTJ1x9TNY1fmQ==}
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0}
     peerDependencies:
       '@napi-rs/canvas': ^1.0.13
@@ -2888,11 +2891,11 @@ packages:
     resolution: {integrity: sha512-azl+t0z7pw/z958Gy9svOTuzqIk6xq+NSheJzn5MMWtWTFywIacg2wUlzKFGtt3cthx0r2SxMK0yzJOR0IES7Q==}
     engines: {node: '>=14.0.0'}
 
-  tldts-core@7.6.8:
-    resolution: {integrity: sha512-CChhaCa8RBvOIB7nSEntIWHyh9OBUr0ZrrBEDRhBf8BqCeXqzZcDQMEArtwdMRPrgWNXNMburI7RbkPnrcaKQg==}
+  tldts-core@7.6.9:
+    resolution: {integrity: sha512-Zg/E+Ea4gdr/IyTKRb6oZIR5e5DmtHZxwaYZTd1reO0zF68TgmFBbBlVmmewzmT+qpFZ9U9jKKR/eLlThcBhjQ==}
 
-  tldts@7.6.8:
-    resolution: {integrity: sha512-ThrKz/7EJkhuYCHG89H9uWdrC22NGdmCVe741AiKpOTqVak56tpcx5U6GZGVS91tpOeuyNkrmlbuV5PumPgNdg==}
+  tldts@7.6.9:
+    resolution: {integrity: sha512-+fZ1JHVP1v8QVngQV2sh6E3gajCG6xB3rw8gteAud/JzE7zQn8THIA44Dtgz5maH7sjXpc6MHa5d7Q3QWBlCiQ==}
     hasBin: true
 
   to-regex-range@5.0.1:
@@ -3806,13 +3809,13 @@ snapshots:
       picocolors: 1.1.1
       redent: 3.0.0
 
-  '@testing-library/svelte@5.2.8(svelte@5.60.2(@typescript-eslint/types@8.41.0))(vite@7.3.8(@types/node@26.6.12)(jiti@2.7.0)(tsx@4.23.9)(yaml@2.9.0))(vitest@3.2.7(@types/node@26.6.12)(jiti@2.7.0)(jsdom@31.2.0)(tsx@4.23.9)(yaml@2.9.0))':
+  '@testing-library/svelte@5.2.8(svelte@5.60.2(@typescript-eslint/types@8.41.0))(vite@7.3.8(@types/node@26.6.12)(jiti@2.7.0)(tsx@4.23.9)(yaml@2.9.0))(vitest@3.2.7(@types/node@26.6.12)(jiti@2.7.0)(jsdom@31.3.0)(tsx@4.23.9)(yaml@2.9.0))':
     dependencies:
       '@testing-library/dom': 10.4.1
       svelte: 5.60.2(@typescript-eslint/types@8.41.0)
     optionalDependencies:
       vite: 7.3.8(@types/node@26.6.12)(jiti@2.7.0)(tsx@4.23.9)(yaml@2.9.0)
-      vitest: 3.2.7(@types/node@26.6.12)(jiti@2.7.0)(jsdom@31.2.0)(tsx@4.23.9)(yaml@2.9.0)
+      vitest: 3.2.7(@types/node@26.6.12)(jiti@2.7.0)(jsdom@31.3.0)(tsx@4.23.9)(yaml@2.9.0)
 
   '@tootallnate/quickjs-emscripten@0.23.0': {}
 
@@ -3967,7 +3970,7 @@ snapshots:
       '@typescript-eslint/types': 8.41.0
       eslint-visitor-keys: 4.2.1
 
-  '@vitest/coverage-v8@3.2.7(vitest@3.2.7(@types/node@26.6.12)(jiti@2.7.0)(jsdom@31.2.0)(tsx@4.23.9)(yaml@2.9.0))':
+  '@vitest/coverage-v8@3.2.7(vitest@3.2.7(@types/node@26.6.12)(jiti@2.7.0)(jsdom@31.3.0)(tsx@4.23.9)(yaml@2.9.0))':
     dependencies:
       '@ampproject/remapping': 2.3.0
       '@bcoe/v8-coverage': 1.0.2
@@ -3982,7 +3985,7 @@ snapshots:
       std-env: 3.10.0
       test-exclude: 7.0.2
       tinyrainbow: 2.0.0
-      vitest: 3.2.7(@types/node@26.6.12)(jiti@2.7.0)(jsdom@31.2.0)(tsx@4.23.9)(yaml@2.9.0)
+      vitest: 3.2.7(@types/node@26.6.12)(jiti@2.7.0)(jsdom@31.3.0)(tsx@4.23.9)(yaml@2.9.0)
     transitivePeerDependencies:
       - supports-color
 
@@ -4522,6 +4525,8 @@ snapshots:
       supports-color: 7.2.0
 
   chalk@5.6.2: {}
+
+  character-entities@2.0.2: {}
 
   chardet@2.2.0: {}
 
@@ -5382,11 +5387,12 @@ snapshots:
     dependencies:
       argparse: 2.0.1
 
-  jsdom@31.2.0:
+  jsdom@31.3.0:
     dependencies:
       '@exodus/bytes': 1.16.0
       bcp-47: 3.0.1
       bcp-47-match: 3.0.0
+      character-entities: 2.0.2
       data-urls: 8.0.0
       decimal.js: 10.6.0
       html-encoding-sniffer: 7.0.0
@@ -6166,11 +6172,11 @@ snapshots:
 
   tinyspy@4.0.4: {}
 
-  tldts-core@7.6.8: {}
+  tldts-core@7.6.9: {}
 
-  tldts@7.6.8:
+  tldts@7.6.9:
     dependencies:
-      tldts-core: 7.6.8
+      tldts-core: 7.6.9
 
   to-regex-range@5.0.1:
     dependencies:
@@ -6178,7 +6184,7 @@ snapshots:
 
   tough-cookie@6.1.1:
     dependencies:
-      tldts: 7.6.8
+      tldts: 7.6.9
 
   tr46@7.0.0:
     dependencies:
@@ -6286,7 +6292,7 @@ snapshots:
     optionalDependencies:
       vite: 7.3.8(@types/node@26.6.12)(jiti@2.7.0)(tsx@4.23.9)(yaml@2.9.0)
 
-  vitest@3.2.7(@types/node@26.6.12)(jiti@2.7.0)(jsdom@31.2.0)(tsx@4.23.9)(yaml@2.9.0):
+  vitest@3.2.7(@types/node@26.6.12)(jiti@2.7.0)(jsdom@31.3.0)(tsx@4.23.9)(yaml@2.9.0):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/expect': 3.2.7
@@ -6313,7 +6319,7 @@ snapshots:
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@types/node': 26.6.12
-      jsdom: 31.2.0
+      jsdom: 31.3.0
     transitivePeerDependencies:
       - jiti
       - less
